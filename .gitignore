@@ -1,0 +1,10 @@
+# Noten niemals ins Repository (Urheberrecht)
+*.pdf
+*.jpg
+*.jpeg
+*.heic
+*.png
+!apple-touch-icon.png
+*.tif
+*.tiff
+*.webp

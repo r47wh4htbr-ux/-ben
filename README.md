@@ -33,3 +33,12 @@ Regelmäßigkeit pro Kalenderwoche. Phase bei Bedarf um 2 Wochen verlängerbar.
 - Reiter **Übungen**: jeder Block einzeln startbar, mit eigenen Einstellungen (zählt nicht in Plan/Zielkurven).
 - **Dauer** je Training wählbar: 15 / 20 / 30 / 45 min. Die Blöcke laufen auf Zeit, mindestens so lange wie gewählt.
 - **Fingerübung in Stufen**: Leicht (Viertel), Mittel (Achtel), Schwer (Sechzehntel), jeweils mit eigenem Tempo.
+
+## Noten & Passagen-Trainer
+- Reiter **Noten**: PDF oder Foto hinzufügen, schwierige Stellen mit einem Rahmen markieren,
+  Töne einspielen oder eintippen (z. B. `F G A B c d es f`), Zieltempo festlegen.
+- Übungsprogramm je Passage: Lesen & greifen → langsam → Häppchen von hinten → Tempo-Treppe bis Zieltempo.
+  Im Training kann der Fingerblock die fällige Passage üben.
+- **Datenschutz/Urheberrecht:** Noten liegen nur im Browser-Speicher (IndexedDB) des Geräts. Die App darf
+  per Content-Security-Policy keine Daten senden. `.gitignore` hält Notendateien aus dem Repository fern.
+- PDF-Anzeige mit [pdf.js](https://github.com/mozilla/pdf.js) 3.11.174 (Apache-2.0), lokal unter `vendor/pdfjs/`.

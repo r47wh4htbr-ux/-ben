@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Euphonium Klangwerkstatt</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' data: blob:; form-action 'none'; base-uri 'none'; object-src 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Klangwerkstatt">
@@ -137,6 +138,21 @@ td.n,th.n{text-align:right;font-family:var(--font-mono);font-variant-numeric:tab
 .controls{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
 .reslist{display:flex;flex-direction:column;gap:8px}
 .resrow{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
+.passimg{max-width:100%;max-height:38vh;border-radius:8px;background:#fff;border:1px solid var(--line)}
+.sheetwrap{position:relative;width:100%;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff}
+.sheetwrap canvas{display:block;width:100%;height:auto}
+.sheetwrap .ov{position:absolute;inset:0}
+.sheetwrap.selecting .ov{touch-action:none;cursor:crosshair}
+.sheetwrap .box{position:absolute;border:2px solid var(--brass-fill);background:color-mix(in srgb,var(--brass-fill) 15%,transparent);border-radius:3px}
+.sheetwrap .box span{position:absolute;left:0;top:-1px;transform:translateY(-100%);background:var(--brass-fill);color:#1b1305;font:600 11px var(--font-body);padding:1px 5px;border-radius:3px 3px 0 0;white-space:nowrap}
+.sheetwrap .box.new{border-style:dashed}
+.pcard{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.pthumb{width:100%;max-height:120px;object-fit:contain;background:#fff;border-radius:6px;border:1px solid var(--line)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{font:600 .85rem var(--font-mono);padding:4px 8px;border-radius:6px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);cursor:pointer}
+.chips button:hover{border-color:var(--bad);color:var(--bad)}
+.bar{height:8px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--good)}
 @media (prefers-reduced-motion: reduce){*{transition:none!important}}
 </style>
 </head>
@@ -150,6 +166,7 @@ td.n,th.n{text-align:right;font-family:var(--font-mono);font-variant-numeric:tab
     <nav class="tabs" aria-label="Bereiche">
       <button data-tab="heute" aria-current="true">Heute</button>
       <button data-tab="uebungen">Übungen</button>
+      <button data-tab="noten">Noten</button>
       <button data-tab="entwicklung">Entwicklung</button>
       <button data-tab="stimmgeraet">Stimmgerät</button>
       <button data-tab="einstellungen">Einstellungen</button>
@@ -294,6 +311,7 @@ function runnerOpen(title){
      <div class="valves" id="rValves"></div>
      <div class="small muted" id="rAlt"></div>
      <div class="beats" id="rBeats"></div>
+     <img class="passimg" id="rImg" alt="Notenausschnitt" hidden>
      <div class="seq" id="rSeq"></div>
      <div class="tuner" id="rTuner"><div class="tbar"><div class="zone"></div><div class="mid"></div><div class="needle" id="rNeedle"></div></div>
        <div class="tscale"><span>−50</span><span>zu tief · Cent · zu hoch</span><span>+50</span></div></div>
@@ -308,7 +326,7 @@ function runnerOpen(title){
      <button class="btn" id="rNext">Nächster Block</button>
      <button class="btn ghost danger" id="rStop">Abbrechen</button>
    </div></div>`;
-  ["Block","Title","Clock","Prog","Phase","Breath","Note","Sub","Valves","Alt","Beats","Seq","Tuner","Needle","Pur","PurV","Lvl","LvlV","Ring","Tip"].forEach(k=>R[k]=document.getElementById("r"+k));
+  ["Block","Title","Clock","Prog","Phase","Breath","Note","Sub","Valves","Alt","Beats","Seq","Img","Tuner","Needle","Pur","PurV","Lvl","LvlV","Ring","Tip"].forEach(k=>R[k]=document.getElementById("r"+k));
   document.getElementById("rPause").onclick=e=>{Ctl.pause=!Ctl.pause;e.target.textContent=Ctl.pause?"Weiter":"Pause";};
   document.getElementById("rSkip").onclick=()=>{Ctl.skip=true;};
   document.getElementById("rNext").onclick=()=>{Ctl.next=true;};
@@ -337,7 +355,7 @@ function valves(f){R.Valves.innerHTML=[1,2,3,4].map(v=>`<span class="${v===4?"v4
 const phase=t=>{R.Phase.textContent=t;};
 const ring=p=>{R.Ring.style.width=clamp(p,0,1)*100+"%";};
 function prog(p){if(R.targetMs)return;R.Prog.style.width=clamp(p,0,1)*100+"%";}
-function block(name,title){R.Block.textContent=name;R.Title.textContent=title;R.Seq.innerHTML="";R.Beats.innerHTML="";R.Breath.hidden=true;R.Tuner.hidden=false;ring(0);}
+function block(name,title){R.Block.textContent=name;R.Title.textContent=title;R.Seq.innerHTML="";R.Img.hidden=true;R.Beats.innerHTML="";R.Breath.hidden=true;R.Tuner.hidden=false;ring(0);}
 let wake=null;async function keepAwake(){try{wake=await navigator.wakeLock?.request("screen");}catch(e){}}
 function releaseWake(){try{wake&&wake.release();}catch(e){}wake=null;}
 
@@ -386,12 +404,12 @@ async function metroRecord(bpm,countIn,beats,onBeat){
   }finally{off();R.Beats.innerHTML="";}
   const start=t0+countIn*spb;return{frames:rec.filter(f=>f.at>=start-.05),start,spb};}
 
-function segmentNotes(frames,minMs){
+function segmentNotes(frames,minMs,gapFrames=1){
   const runs=[];let cur=null;
   for(const f of frames){const k=voiced(f)&&f.c>0.7?Math.round(f.midi):null;
     if(cur&&cur.k===k){cur.end=f.at;cur.n++;}else{cur={k,start:f.at,end:f.at,n:1};runs.push(cur);}}
-  const notes=[];for(const r of runs){if(r.k==null)continue;if((r.end-r.start)*1000+25<minMs)continue;
-    if(notes.length&&notes[notes.length-1].k===r.k){notes[notes.length-1].end=r.end;}else notes.push({...r});}
+  const notes=[];let gap=0;for(const r of runs){if(r.k==null){gap+=r.n;continue;}if((r.end-r.start)*1000+25<minMs)continue;
+    const last=notes[notes.length-1];if(last&&last.k===r.k&&gap<gapFrames){last.end=r.end;}else notes.push({...r});gap=0;}
   return notes;}
 function lcsAlign(exp,got){const n=exp.length,m=got.length,d=Array.from({length:n+1},()=>new Array(m+1).fill(0));
   for(let i=1;i<=n;i++)for(let j=1;j<=m;j++)d[i][j]=exp[i-1]===got[j-1].k?d[i-1][j-1]+1:Math.max(d[i-1][j],d[i][j-1]);
@@ -470,11 +488,12 @@ async function stepMatch(res,o){const pool=[...new Set([S().low,46,50,S().high,4
   Ctl.next=false;Ctl.skip=false;}
 const LEVELS={leicht:{name:"Leicht",sub:1,val:"Viertel"},mittel:{name:"Mittel",sub:2,val:"Achtel"},schwer:{name:"Schwer",sub:4,val:"Sechzehntel"}};
 const LVKEYS=["leicht","mittel","schwer"];
-async function fingerAttempt(seq,bpm,title,sub=2){block("5 · Fingerfertigkeit",title);setNote(null,TIPS.finger);R.freeNote=true;
+async function fingerAttempt(seq,bpm,title,sub=2,o={}){block(o.blockName||"5 · Fingerfertigkeit",title);setNote(null,o.tip||TIPS.finger);R.freeNote=true;
+  if(o.img){R.Img.src=o.img;R.Img.hidden=false;}const hl=o.highlight!==false;
   R.Sub.textContent=bpm+" BPM · "+({1:"Viertel",2:"Achtel",4:"Sechzehntel"}[sub]);
   R.Seq.innerHTML=seq.map(m=>`<span>${short(m)}</span>`).join("");const cells=[...R.Seq.children];
-  const beats=Math.ceil(seq.length/sub)+2;
-  const rec=await metroRecord(bpm,4,beats,(b,pos)=>{const k=Math.floor(pos*sub);cells.forEach((c,j)=>c.classList.toggle("now",j===k));
+  const beats=(o.beats||Math.ceil(seq.length/sub))+2;
+  const rec=await metroRecord(bpm,4,beats,(b,pos)=>{if(!hl){phase(pos<beats-2?"Spielen":"Ausklingen");return;}const k=Math.floor(pos*sub);cells.forEach((c,j)=>c.classList.toggle("now",j===k));
     const m=seq[k];if(m!=null){valves(FING[m]||"");phase("Spielen");}else phase("Ausklingen");});
   R.freeNote=false;if(!rec)return null;
   const noteDur=rec.spb/sub;const got=segmentNotes(rec.frames,Math.max(45,noteDur*1000*.3));
@@ -516,6 +535,7 @@ function summarize(r){
     ppPur:r.pp&&!r.pp.missed?r.pp.purity:null,
     finger:r.finger?{p:r.finger.pattern,lv:r.finger.level||"mittel",bpm:r.finger.bpm,acc:Math.round(mean(r.finger.attempts.map(a=>a.acc)))||0}:null,
     ladder:r.ladder?r.ladder.best:null,
+    passage:r.passage?{name:r.passage.name,start:r.passage.start,best:r.passage.best,target:r.passage.target,acc:r.passage.acc}:null,
     dyn:r.mode==="swell"&&lt.some(x=>x.dyn!=null)?Math.round(mean(lt.filter(x=>x.dyn!=null).map(x=>x.dyn))):null};}
 /* ================= 12-Wochen-Plan ================= */
 const PHASES=[
@@ -595,7 +615,9 @@ async function runSession(type,forceBase=false){
       await stepLong(res,{sec:cfg.tone.sec,mode:cfg.tone.mode,budget:bud.long});
       await stepSlurs(res,{...cfg.slur,budget:bud.slurs});await stepClimb(res,1);
       await stepMatch(res,{ref:cfg.ref,budget:bud.match});
-      await stepFinger(res,{pid:ROT[idx%ROT.length],level:S().fingerLevel,budget:Math.max(bud.finger,T-activeMs()-15000)});
+      const fb=Math.max(bud.finger,T-activeMs()-15000);const dueP=S().fingerSource==="passagen"?await duePassage():null;
+      if(dueP)await practicePassage(res,dueP,{full:false,budget:fb});
+      else await stepFinger(res,{pid:ROT[idx%ROT.length],level:S().fingerLevel,budget:fb});
       await stepPP(res,8);
     }
   }catch(e){if(e instanceof Abort){runnerClose();toast("Sitzung abgebrochen. Nichts gespeichert.");return;}throw e;}
@@ -665,6 +687,8 @@ function feedback(s){const out=[],m=s.sum;
   if(s.res.finger){const f=s.res.finger,lv=f.level||"mittel",nx=LVKEYS[LVKEYS.indexOf(lv)+1];
     if(nx&&f.next>=112)out.push("Stufe "+LEVELS[lv].name+" sitzt bei "+f.next+" BPM. Du bist bereit für "+LEVELS[nx].name+" ("+LEVELS[nx].val+", startet bei 60 BPM). Umstellen kannst du das auf „Heute“.");
     out.push(f.next>f.bpm?(f.attempts.length?"Fingerübung sauber: Nächstes Mal "+f.next+" BPM.":""):f.next<f.bpm?"Fingerübung noch unsicher: Nächstes Mal "+f.next+" BPM. Langsam und genau ist der schnellste Weg.":"Fingerübung: Bleib bei "+f.bpm+" BPM, bis es zweimal über 90 % sauber ist.");}
+  if(s.res.passage){const q=s.res.passage;out.push(q.best!=null&&q.best>=q.target?"„"+esc(q.name)+"“ sitzt im Zieltempo. Spiel sie in den nächsten Tagen noch ein-, zweimal, dann ist sie wirklich gefestigt.":
+    "„"+esc(q.name)+"“: Nächstes Mal startest du bei "+q.next+" BPM. "+(q.target-q.next>0?"Noch "+(q.target-q.next)+" BPM bis zum Ziel. ":"")+"Langsam und richtig prägt sich ein, schnell und falsch auch.");}
   if(!out.length)out.push("Gleichmäßige Sitzung ohne Auffälligkeiten. Genau so wächst ein Ton: still und regelmäßig.");
   return out;}
 function fixAdvice(m,c){const f=FING[m]||"";
@@ -688,12 +712,14 @@ function showResult(s){const el=document.getElementById("runner");el.hidden=fals
     ...(s.type==="test"?[["Tiefster sauberer Ton",`<span class="chip">${m.lowest!=null?short(m.lowest):"–"}</span>`,""],["Tempo-Leiter F-Dur (≥ 85 %)",chip(m.ladder,""," BPM"),""]]:[]),
     ...(m.finger?[[PATTERNS[m.finger.p].name+" · "+LEVELS[m.finger.lv].name+" @ "+m.finger.bpm,chip(m.finger.acc,band(m.finger.acc,90,70)," %"),""]]:[]),
     ["Leiser tiefer Ton (pp)",chip(m.ppPur,band(m.ppPur,65,45)),delta(m.ppPur,prevAvg("ppPur",id))],
+    ...(m.passage?[["Passage „"+esc(m.passage.name)+"“: sauber bis",chip(m.passage.best,m.passage.best!=null&&m.passage.best>=m.passage.target?"good":""," BPM"),'<span class="small muted">Ziel '+m.passage.target+' BPM</span>'],
+      ["Passage: Trefferquote",chip(m.passage.acc,band(m.passage.acc,90,70)," %"),""]]:[]),
     ...(m.dyn!=null?[["Dynamikumfang Schwelltöne",chip(m.dyn,band(m.dyn,20,12)," dB"),delta(m.dyn,prevAvg("dyn",id),false," dB")]]:[])];
   let rangeOffer="";if(m.highest!=null&&m.highest>S().high){const last2=DB.sessions.filter(x=>!x.demo).slice(-2);
     if(last2.length===2&&last2.every(x=>x.sum.highest!=null&&x.sum.highest>S().high))rangeOffer=`<div class="notice"><p>Du hast zweimal in Folge <b>${short(Math.min(...last2.map(x=>x.sum.highest)))}</b> sauber gehalten. Soll dein Übungsumfang bis dorthin wachsen?</p><div class="row" style="margin-top:8px"><button class="btn primary" id="growBtn">Tonumfang erweitern</button></div></div>`;}
   const planBox=planResultBox(s);
   const shown=s.type==="single"?rows.filter(r=>!/>–<\/span>/.test(r[1])):rows;
-  el.innerHTML=`<div class="rwrap"><div><div class="eyebrow">${s.type==="single"?"Einzelübung · "+s.name:s.role==="phaseEnd"?"Zwischenprüfung":s.type==="test"?"Standortbestimmung":"Training"} · ${fmtDate(s.date)} · ${Math.round(s.dur/60)} min</div><h2>Gut gemacht. Hier ist dein ehrlicher Stand.</h2></div>
+  el.innerHTML=`<div class="rwrap"><div><div class="eyebrow">${s.type==="single"?"Einzelübung · "+esc(s.name):s.role==="phaseEnd"?"Zwischenprüfung":s.type==="test"?"Standortbestimmung":"Training"} · ${fmtDate(s.date)} · ${Math.round(s.dur/60)} min</div><h2>Gut gemacht. Hier ist dein ehrlicher Stand.</h2></div>
    <div class="card"><div class="reslist">${(shown.length?shown:[["Keine Messwerte","<span class=\"chip\">–</span>",""]]).map(r=>`<div class="resrow"><span>${r[0]}</span><span class="row" style="gap:8px">${r[2]}${r[1]}</span></div>`).join("")}</div>
    <p class="small muted" style="margin-top:10px">Klangreinheit 0–100: Verhältnis von Ton zu Rauschen. Vergleichbar nur bei gleichem Raum, Mikrofon und Abstand.</p></div>
    ${planBox}<div class="card stack"><h3>Was du mitnimmst</h3>${feedback(s).map(t=>`<p>${t}</p>`).join("")}</div>${rangeOffer}
@@ -721,7 +747,7 @@ function weekKey(d){const x=new Date(d);x.setHours(0,0,0,0);x.setDate(x.getDate(
 let TAB="heute";
 function render(){document.querySelectorAll("nav.tabs button").forEach(b=>b.setAttribute("aria-current",b.dataset.tab===TAB?"true":"false"));
   const v=document.getElementById("view");if(TAB!=="stimmgeraet")stopFreeTuner();
-  ({heute:viewToday,uebungen:viewSingles,entwicklung:viewProgress,stimmgeraet:viewTuner,einstellungen:viewSettings})[TAB](v);}
+  ({heute:viewToday,uebungen:viewSingles,noten:viewNotes,entwicklung:viewProgress,stimmgeraet:viewTuner,einstellungen:viewSettings})[TAB](v);}
 document.querySelectorAll("nav.tabs button").forEach(b=>b.onclick=()=>{TAB=b.dataset.tab;render();});
 
 const counts=s=>s.type!=="single"||s.dur>=600;
@@ -751,6 +777,7 @@ function viewToday(v){const real=DB.sessions.filter(s=>!s.demo);const wk=weekKey
       <div class="week">${[0,1,2].map(i=>`<span class="dot ${i<thisW?"done":""}">${i+1}</span>`).join("")}</div></div>
     <div class="grid2">
       <label class="field">Dauer der Einheit<select id="tDur">${[15,20,30,45].map(m=>`<option value="${m}" ${S().sessionMin===m?"selected":""}>${m} Minuten</option>`).join("")}</select></label>
+      <label class="field">Fingerblock<select id="tSrc"><option value="tonleiter" ${S().fingerSource!=="passagen"?"selected":""}>Tonleiter-Übungen</option><option value="passagen" ${S().fingerSource==="passagen"?"selected":""}>Meine Notenpassagen</option></select></label>
       <label class="field">Stufe Fingerübung<select id="tLv">${LVKEYS.map(l=>`<option value="${l}" ${S().fingerLevel===l?"selected":""}>${LEVELS[l].name}: ${LEVELS[l].val}</option>`).join("")}</select></label>
     </div>
     <ol class="plan">
@@ -758,7 +785,7 @@ function viewToday(v){const real=DB.sessions.filter(s=>!s.demo);const wk=weekKey
       <li><span class="t">${mmHalf(bud.long)}</span><div><b>Klangqualität: ${{steady:"lange Töne",swell:"Schwelltöne pp → f → pp",soft:"lange leise Töne (p)"}[cfg.tone.mode]}</b><br><span class="muted small">${lt.map(short).join(" · ")} · je ${cfg.tone.sec} s. Gemessen werden Reinheit, Stabilität und Ansprache${cfg.tone.mode==="swell"?" sowie der Dynamikumfang":""}.</span></div></li>
       <li><span class="t">${mmHalf(bud.slurs+60000)}</span><div><b>Tonhöhe &amp; Höhe: Lippenbindungen + Höhen-Test</b><br><span class="muted small">${slurList().map(s=>short(s[0])+"–"+short(s[1])).join(" · ")} in ${cfg.slur.beats===2?"Halben":"Vierteln"} bei ${cfg.slur.bpm} BPM, dann ab ${short(Math.max(50,S().low))} aufwärts, so weit es sauber geht</span></div></li>
       <li><span class="t">${mmHalf(bud.match)}</span><div><b>Intonation: ${cfg.ref==="all"?"hören &amp; treffen":"aus dem Gedächtnis"}</b><br><span class="muted small">${cfg.ref==="all"?"Referenzton hören, nachspielen.":"Nur der erste Ton kommt als Referenz, die anderen spielst du nach innerem Hören."} Gemessen werden der erste Moment und der eingeschwungene Ton.</span></div></li>
-      <li><span class="t">${mmHalf(bud.finger)}</span><div><b>Fingerfertigkeit: ${PATTERNS[pid].name}</b><br><span class="muted small">Stufe ${LEVELS[S().fingerLevel].name}: ${LEVELS[S().fingerLevel].val} bei ${S().ftempo[S().fingerLevel][pid]} BPM. Nach je 3 Versuchen passt sich das Tempo an: ab 90 % sauber +4 BPM, unter 70 % −4 BPM.</span></div></li>
+      <li><span class="t">${mmHalf(bud.finger)}</span><div id="fingerLine"><b>Fingerfertigkeit: ${PATTERNS[pid].name}</b><br><span class="muted small">Stufe ${LEVELS[S().fingerLevel].name}: ${LEVELS[S().fingerLevel].val} bei ${S().ftempo[S().fingerLevel][pid]} BPM. Nach je 3 Versuchen passt sich das Tempo an: ab 90 % sauber +4 BPM, unter 70 % −4 BPM.</span></div></li>
       <li><span class="t">0:15</span><div><b>Ausklang</b><br><span class="muted small">Leises ${short(S().low)}, ohne Rauschen</span></div></li>
     </ol>
     <div class="row"><button class="btn ${P&&!P.due?"primary big":""}" id="goBtn">${P?"Training starten":"Ohne Plan trainieren"}</button>
@@ -768,6 +795,8 @@ function viewToday(v){const real=DB.sessions.filter(s=>!s.demo);const wk=weekKey
   document.getElementById("goBtn").onclick=()=>runSession("training");
   document.getElementById("tDur").onchange=e=>{S().sessionMin=+e.target.value;save();render();};
   document.getElementById("tLv").onchange=e=>{S().fingerLevel=e.target.value;save();render();};
+  document.getElementById("tSrc").onchange=e=>{S().fingerSource=e.target.value;save();render();};
+  if(S().fingerSource==="passagen")duePassage().then(p=>{const el=document.getElementById("fingerLine");if(el)el.innerHTML=p?`<b>Fingerfertigkeit: Passage „${esc(p.name)}“</b><br><span class="muted small">Fällig: am längsten nicht geübt und noch unter Zieltempo. Tempo-Treppe ab ${p.curBpm} BPM bis Ziel ${p.target} BPM.</span>`:`<b>Fingerfertigkeit</b><br><span class="muted small">Keine Passage mit eingetragenen Tönen. Es läuft die Tonleiter-Übung. Passagen legst du im Reiter „Noten“ an.</span>`;});
   const rb=document.getElementById("rebase");if(rb)rb.onclick=()=>runSession("test",true);
   [document.getElementById("testBtn"),document.getElementById("testBtn2")].forEach(b=>{if(b)b.onclick=()=>runSession("test");});}
 
@@ -868,7 +897,7 @@ function viewProgress(v){const all=DB.sessions;const demo=all.some(s=>s.demo);
     <tr><td>Tiefster Ton</td><td class="n">${t0.lowest!=null?short(t0.lowest):"–"}</td><td class="n">${t1.lowest!=null?short(t1.lowest):"–"}</td><td></td></tr></tbody></table>`;}
   const listS=all;
   document.getElementById("sessTable").innerHTML=`<table><thead><tr><th>Datum</th><th>Art</th><th class="n">tief</th><th class="n">hoch</th><th class="n">Stab.</th><th class="n">Inton.</th><th class="n">Höchst</th><th class="n">Finger</th><th></th></tr></thead><tbody>
-   ${[...listS].reverse().slice(0,20).map(s=>`<tr><td>${fmtDate(s.date)}</td><td>${s.type==="single"?s.name:s.role==="phaseEnd"?"Prüfung":s.type==="test"?"Test":"Training"}${s.demo?" (Bsp.)":""}</td><td class="n">${s.sum.purLow??"–"}</td><td class="n">${s.sum.purHigh??"–"}</td><td class="n">${s.sum.stab??"–"}</td><td class="n">${s.sum.inton??"–"}</td><td class="n">${s.sum.highest!=null?short(s.sum.highest):"–"}</td><td class="n">${s.sum.finger?LEVELS[s.sum.finger.lv||"mittel"].name[0]+" "+s.sum.finger.bpm+"/"+s.sum.finger.acc+"%":s.sum.ladder?s.sum.ladder+" max":"–"}</td>
+   ${[...listS].reverse().slice(0,20).map(s=>`<tr><td>${fmtDate(s.date)}</td><td>${s.type==="single"?esc(s.name):s.role==="phaseEnd"?"Prüfung":s.type==="test"?"Test":"Training"}${s.demo?" (Bsp.)":""}</td><td class="n">${s.sum.purLow??"–"}</td><td class="n">${s.sum.purHigh??"–"}</td><td class="n">${s.sum.stab??"–"}</td><td class="n">${s.sum.inton??"–"}</td><td class="n">${s.sum.highest!=null?short(s.sum.highest):"–"}</td><td class="n">${s.sum.finger?LEVELS[s.sum.finger.lv||"mittel"].name[0]+" "+s.sum.finger.bpm+"/"+s.sum.finger.acc+"%":s.sum.ladder?s.sum.ladder+" max":"–"}</td>
    <td><button class="btn ghost small" data-open="${s.id}">Details</button></td></tr>`).join("")}</tbody></table>`;
   v.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>showResult(DB.sessions.find(s=>s.id==b.dataset.open)));}
 
@@ -927,6 +956,181 @@ function viewSettings(v){const s=S();const opts=(sel,from,to)=>Array.from({lengt
   $("sExp").onclick=()=>{const b=new Blob([JSON.stringify(DB,null,1)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="klangwerkstatt-"+new Date().toISOString().slice(0,10)+".json";a.click();};
   $("sImp").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{const d=JSON.parse(t);if(!Array.isArray(d.sessions))throw 0;DB={settings:mergeSettings(d.settings),sessions:d.sessions,plan:d.plan||null,demoPlan:null};save();toast("Sicherung geladen: "+d.sessions.length+" Sitzungen.");render();}catch(x){toast("Die Datei ist keine gültige Klangwerkstatt-Sicherung.");}});};
   let armed=false;$("sDel").onclick=e=>{if(!armed){armed=true;e.target.textContent="Wirklich alles löschen?";setTimeout(()=>{armed=false;e.target.textContent="Alle Daten löschen";},3500);return;}DB={settings:structuredClone(DEFAULTS),sessions:[],plan:null,demoPlan:null};save();toast("Alle Daten gelöscht.");render();};}
+
+/* ================= Noten (nur lokal auf diesem Gerät) ================= */
+const esc=t=>String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const NDB={db:null,
+  open(){if(this.db)return Promise.resolve(this.db);return new Promise((res,rej)=>{const r=indexedDB.open("klangwerkstatt-noten",1);
+    r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore("files",{keyPath:"id"});d.createObjectStore("passages",{keyPath:"id"});};
+    r.onsuccess=()=>{this.db=r.result;res(this.db);};r.onerror=()=>rej(r.error);});},
+  async tx(st,mode,fn){const d=await this.open();return new Promise((res,rej)=>{const t=d.transaction(st,mode),q=fn(t.objectStore(st));t.oncomplete=()=>res(q&&q.result);t.onerror=()=>rej(t.error);});},
+  all(st){return this.tx(st,"readonly",o=>o.getAll());},get(st,id){return this.tx(st,"readonly",o=>o.get(id));},
+  put(st,v){return this.tx(st,"readwrite",o=>o.put(v));},del(st,id){return this.tx(st,"readwrite",o=>o.delete(id));}};
+let pdfLibP=null;const pdfDocs=new Map();
+function loadPdfJs(){if(pdfLibP)return pdfLibP;pdfLibP=new Promise((res,rej)=>{const sc=document.createElement("script");sc.src="vendor/pdfjs/pdf.min.js";
+  sc.onload=()=>{window.pdfjsLib.GlobalWorkerOptions.workerSrc="vendor/pdfjs/pdf.worker.min.js";res(window.pdfjsLib);};
+  sc.onerror=()=>{pdfLibP=null;rej(new Error("pdfjs"));};document.head.appendChild(sc);});return pdfLibP;}
+async function pdfDoc(f){if(pdfDocs.has(f.id))return pdfDocs.get(f.id);const lib=await loadPdfJs();
+  const doc=await lib.getDocument({data:new Uint8Array(await f.blob.arrayBuffer()),isEvalSupported:false}).promise;pdfDocs.set(f.id,doc);return doc;}
+function blobImg(b){return new Promise((res,rej)=>{const u=URL.createObjectURL(b),i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=u;});}
+async function renderSheet(f,pageNo,canvas,cssW){
+  if(f.type==="application/pdf"){const doc=await pdfDoc(f);const pg=await doc.getPage(pageNo);const v1=pg.getViewport({scale:1});
+    const sc=Math.min(4,Math.max(1.5,cssW*(window.devicePixelRatio||1)/v1.width));const vp=pg.getViewport({scale:sc});
+    canvas.width=Math.floor(vp.width);canvas.height=Math.floor(vp.height);await pg.render({canvasContext:canvas.getContext("2d"),viewport:vp}).promise;}
+  else{const im=await blobImg(f.blob);const maxPx=3000,k=Math.min(1,maxPx/Math.max(im.naturalWidth,im.naturalHeight));
+    canvas.width=Math.round(im.naturalWidth*k);canvas.height=Math.round(im.naturalHeight*k);canvas.getContext("2d").drawImage(im,0,0,canvas.width,canvas.height);}}
+function cropBlob(canvas,r){const c=document.createElement("canvas");const W=canvas.width,H=canvas.height;
+  const x=Math.round(r.x*W),y=Math.round(r.y*H),w=Math.max(4,Math.round(r.w*W)),h=Math.max(4,Math.round(r.h*H));
+  const k=Math.min(1,1600/w);c.width=Math.round(w*k);c.height=Math.round(h*k);const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);
+  g.drawImage(canvas,x,y,w,h,0,0,c.width,c.height);return new Promise(res=>c.toBlob(res,"image/png"));}
+/* Notennamen eingeben: „F G A B c d e f“ (deutsch, Helmholtz); in B♭-Notation werden geschriebene Töne umgerechnet */
+function parseNotes(txt){const out=[],bad=[];const map={c:0,d:2,e:4,f:5,g:7,a:9,b:10,h:11};
+  for(const tok of txt.trim().split(/[\s,;]+/).filter(Boolean)){const m=tok.match(/^([A-Ha-h])(is|es|s)?(['’¹²]{0,2}|[12])?$/);
+    if(!m){bad.push(tok);continue;}const L=m[1],base=map[L.toLowerCase()];let acc=m[2]==="is"?1:(m[2]==="es"||m[2]==="s")?-1:0;
+    if(m[2]==="s"&&!/[AaEe]/.test(L)){bad.push(tok);continue;}
+    let oct=L===L.toUpperCase()?2:3;const mk=m[3]||"";oct+=mk==="1"||mk==="'"||mk==="’"||mk==="¹"?1:mk==="2"||mk==="''"||mk==="²"?2:0;
+    let midi=(oct+1)*12+base+acc;if(S().notation==="bb")midi-=14;out.push(midi);}
+  return{notes:out,bad};}
+async function duePassage(){try{const ps=(await NDB.all("passages")).filter(p=>p.notes&&p.notes.length>=2);if(!ps.length)return null;
+  const open=ps.filter(p=>(p.best||0)<p.target);const pool=open.length?open:ps;pool.sort((a,b)=>(a.lastPracticed||0)-(b.lastPracticed||0));return pool[0];}catch(e){return null;}}
+function chunksOf(seq){const n=seq.length;if(n<=8)return[];const size=n<=16?4:6;const out=[];for(let i=0;i<n-1;i+=size){out.push(seq.slice(i,Math.min(n,i+size+1)));}return out;}
+const PTIPS={read:"Nur greifen, nicht spielen. Sing die Töne innerlich mit und drück die Ventile im Metronom-Tempo. So lernen Kopf und Finger die Folge zuerst ohne Druck.",
+  slow:"Langsam und richtig. Jeder Ton mit vollem Klang, Ventile ganz durchdrücken. Tempo ist erst später dran.",
+  chunk:"Häppchen von hinten nach vorn: Der letzte Abschnitt wird so am häufigsten wiederholt und sitzt am Ende am sichersten. Ein Ton Überlappung verbindet die Stücke.",
+  stair:"Tempo-Treppe: Ab 90 % richtig geht es einen Schritt schneller, unter 70 % einen zurück. Lieber ein sauberes Tempo als ein wackeliges.",
+  whole:"Jetzt die ganze Passage im Zusammenhang, ruhig und musikalisch."};
+async function practicePassage(res,p,{full=true,budget=0}={}){Ctl.next=false;const img=p.crop?URL.createObjectURL(p.crop):null;const sub=p.sub||2;
+  const step=Math.max(2,Math.round(p.target*.05));let bpm=p.curBpm||Math.max(40,Math.round(p.target*.6));const start=bpm;const att=[];let best=null;
+  const beatsFor=seq=>seq===p.notes&&p.beats?p.beats:Math.ceil(seq.length/sub);
+  const go=async(seq,b,title,bn,tip)=>{const a=await fingerAttempt(seq,b,title,sub,{img,highlight:!!p.even,beats:beatsFor(seq),blockName:bn,tip});if(a){a.bpm=b;}return a;};
+  if(full){
+    block("1 · Lesen & greifen",p.name);if(img){R.Img.src=img;R.Img.hidden=false;}setNote(null,PTIPS.read);R.Tuner.hidden=true;
+    R.Seq.innerHTML=p.notes.map(m=>`<span>${short(m)}</span>`).join("");const cells=[...R.Seq.children];const slow=Math.max(40,Math.round(bpm*.8));
+    R.Sub.textContent=slow+" BPM · trocken greifen";
+    await metroRecord(slow,4,Math.ceil(p.notes.length/sub)+1,(b,pos)=>{const k=Math.floor(pos*sub);cells.forEach((c,j)=>c.classList.toggle("now",j===k));const m=p.notes[k];if(m!=null){valves(FING[m]||"");R.Note.textContent=short(m);R.Note.classList.remove("idle");phase("Greifen");}});
+    R.Tuner.hidden=false;Ctl.skip=false;
+    if(!Ctl.next){for(let k=0;k<2;k++){const a=await go(p.notes,bpm,"Langsam "+(k+1)+" / 2","2 · Langsam & richtig",PTIPS.slow);if(Ctl.next)break;if(a)att.push(a);}}
+    Ctl.next=false;
+    const ch=chunksOf(p.notes);
+    for(let i=ch.length-1;i>=0&&!Ctl.next;i--){for(let k=0;k<3;k++){const a=await go(ch[i],bpm,"Abschnitt "+(i+1)+" / "+ch.length+(k?" · nochmal":""),"3 · Häppchen von hinten",PTIPS.chunk);if(Ctl.next||!a||a.acc>=90)break;}}
+    Ctl.next=false;}
+  const b0=bStart();let clean2=0;
+  for(let k=0;;k++){const a=await go(p.notes,bpm,"Tempo-Treppe · Versuch "+(k+1),full?"4 · Tempo-Treppe":"5 · Passage",PTIPS.stair);if(Ctl.next)break;
+    if(a){att.push(a);if(a.acc>=90){best=Math.max(best||0,bpm);if(bpm>=p.target){clean2++;if(clean2>=2&&full)break;}bpm=Math.min(p.target,bpm+step);}
+      else if(a.acc<70)bpm=Math.max(30,bpm-step);}
+    if(full?k+1>=8:(bEl(b0)>=budget&&k+1>=3))break;}
+  Ctl.next=false;Ctl.skip=false;
+  const next=best!=null?best:att.length?Math.max(30,start-step):start;const accAll=att.length?Math.round(mean(att.map(a=>a.acc))):null;
+  p.curBpm=next;p.best=Math.max(p.best||0,best||0)||null;p.lastPracticed=Date.now();(p.history=p.history||[]).push({t:Date.now(),best,acc:accAll});
+  await NDB.put("passages",p);
+  res.passage={id:p.id,name:p.name,start,best,next,target:p.target,acc:accAll,attempts:att};}
+async function runPassage(id){const p=await NDB.get("passages",id);if(!p)return;
+  if(!p.notes||p.notes.length<2){toast("Trag zuerst die Töne der Passage ein: einspielen oder als Notennamen.");return;}
+  try{await audioStart();}catch(e){return micError(e);}
+  resetCtl();keepAwake();runnerOpen("Passage");document.getElementById("rNext").textContent="Nächster Schritt";const res={};const t0=Date.now();
+  try{await practicePassage(res,p,{full:true});}catch(e){if(e instanceof Abort){runnerClose();toast("Abgebrochen. Nichts gespeichert.");return;}throw e;}
+  const sess={id:Date.now(),date:new Date().toISOString(),type:"single",name:"Passage: "+p.name,kind:"passage",dur:Math.round((Date.now()-t0)/1000),res,sum:summarize(res)};
+  delete sess.res.passage.attempts;DB.sessions.push(sess);save();runnerClose();showResult(sess);}
+
+let NV={file:null,page:1,selecting:false,editing:null};
+async function viewNotes(v){
+  let files=[],ps=[];try{files=await NDB.all("files");ps=await NDB.all("passages");}catch(e){v.innerHTML=`<div class="card"><p>Der lokale Notenspeicher ist in diesem Browser nicht verfügbar (z. B. privates Fenster). Öffne die App normal.</p></div>`;return;}
+  files.sort((a,b)=>b.added-a.added);ps.sort((a,b)=>(a.created||0)-(b.created||0));
+  if(NV.file&&!files.find(f=>f.id===NV.file))NV.file=null;if(!NV.file&&files.length)NV.file=files[0].id;
+  const f=files.find(x=>x.id===NV.file);
+  v.innerHTML=`<div class="notice"><p><b>Deine Noten bleiben auf diesem Gerät.</b> Sie liegen nur im Speicher dieses Browsers und werden nie hochgeladen: nicht zu GitHub, nicht zu Claude, nirgendwohin. Die App darf technisch keine Daten senden (Sicherheitsregel im Code). In einer Sicherung sind sie nur, wenn du ausdrücklich die Noten-Sicherung herunterlädst.</p></div>
+  <div class="card stack"><div class="row" style="justify-content:space-between"><h2>Noten</h2>
+    <label class="btn primary">PDF oder Foto hinzufügen<input type="file" id="nUp" accept="application/pdf,image/*" hidden></label></div>
+    ${files.length?`<div class="row"><label class="field" style="flex:1;min-width:0">Stück<select id="nFile">${files.map(x=>`<option value="${x.id}" ${x.id===NV.file?"selected":""}>${esc(x.name)}</option>`).join("")}</select></label>
+      ${f&&f.pages>1?`<div class="row" style="gap:6px;align-self:end"><button class="btn" id="nPrev" aria-label="Vorige Seite">‹</button><span class="mono">${NV.page} / ${f.pages}</span><button class="btn" id="nNextP" aria-label="Nächste Seite">›</button></div>`:""}</div>
+      <div class="row"><button class="btn ${NV.selecting?"primary":""}" id="nSel">${NV.selecting?"Rahmen um die Passage ziehen …":"Schwierige Passage markieren"}</button><button class="btn ghost danger" id="nDelF">Stück löschen</button></div>
+      <div class="sheetwrap ${NV.selecting?"selecting":""}" id="nWrap"><canvas id="nCan"></canvas><div class="ov" id="nOv"></div></div>
+      <p class="small muted">Tipp: Auf „Schwierige Passage markieren“ tippen und mit dem Finger einen Rahmen um die Takte ziehen. Fotos am besten gerade und hell aufnehmen.</p>`
+    :`<p class="muted">Lade ein Stück als PDF oder fotografiere die Noten. Danach markierst du schwierige Stellen, und die App baut dir daraus ein Übungsprogramm: greifen, langsam, in Häppchen von hinten und dann die Tempo-Treppe bis zum Zieltempo.</p>`}
+  </div>
+  <div id="nEdit"></div>
+  <div class="card stack"><h2>Meine Passagen</h2>${ps.length?ps.map(q=>{const pr=q.target?clamp((q.best||0)/q.target,0,1):0;
+    return`<div class="pcard" style="border-top:1px solid var(--line);padding-top:12px">${q.crop?`<img class="pthumb" data-crop="${q.id}" alt="">`:""}
+     <div class="row" style="justify-content:space-between"><div><h3>${esc(q.name)}</h3><div class="small muted">${q.notes&&q.notes.length?q.notes.length+" Töne · "+LEVELS[{1:"leicht",2:"mittel",4:"schwer"}[q.sub||2]].val:"Töne fehlen noch"} · Ziel ${q.target} BPM${q.lastPracticed?" · zuletzt "+fmtDate(q.lastPracticed):""}</div></div>
+     ${q.best>=q.target?'<span class="chip good">Zieltempo erreicht</span>':q.best?`<span class="chip">sauber bis ${q.best} BPM</span>`:'<span class="chip">neu</span>'}</div>
+     <div class="bar"><i style="width:${pr*100}%"></i></div>
+     ${q.history&&q.history.length?`<div class="small muted mono">Verlauf: ${q.history.slice(-6).map(h=>h.best??"–").join(" → ")} BPM</div>`:""}
+     <div class="row"><button class="btn primary" data-prun="${q.id}" ${q.notes&&q.notes.length>=2?"":"disabled"}>Üben (ca. 6–8 min)</button><button class="btn" data-pedit="${q.id}">Töne &amp; Tempo</button><button class="btn ghost danger" data-pdel="${q.id}">Löschen</button></div></div>`;}).join("")
+    :'<p class="muted">Noch keine Passagen. Markiere eine Stelle in deinen Noten.</p>'}</div>
+  <div class="card stack"><h3>Noten-Sicherung</h3><p class="small muted">Lädt Stücke und Passagen als Datei auf <b>dieses Gerät</b> herunter, z. B. für einen Gerätewechsel. Bitte nicht öffentlich teilen.</p>
+    <div class="row"><button class="btn" id="nExp">Noten-Sicherung herunterladen</button><label class="btn">Noten-Sicherung laden<input type="file" id="nImp" accept="application/json" hidden></label></div></div>`;
+  v.querySelectorAll("[data-crop]").forEach(im=>{const q=ps.find(x=>x.id==im.dataset.crop);if(q&&q.crop)im.src=URL.createObjectURL(q.crop);});
+  const $=id=>document.getElementById(id);
+  $("nUp").onchange=async e=>{const file=e.target.files[0];if(!file)return;try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist();}catch(x){}
+    const rec={id:Date.now(),name:file.name.replace(/\.[^.]+$/,""),type:file.type==="application/pdf"?"application/pdf":"image",blob:file,pages:1,added:Date.now()};
+    try{if(rec.type==="application/pdf"){const doc=await pdfDoc(rec);rec.pages=doc.numPages;}else await blobImg(file);}
+    catch(x){toast("Die Datei konnte nicht geöffnet werden. Unterstützt werden PDF, JPG und PNG.");return;}
+    await NDB.put("files",rec);NV.file=rec.id;NV.page=1;toast("„"+rec.name+"“ gespeichert, nur auf diesem Gerät.");render();};
+  v.querySelectorAll("[data-prun]").forEach(b=>b.onclick=()=>runPassage(+b.dataset.prun));
+  v.querySelectorAll("[data-pedit]").forEach(b=>b.onclick=()=>{NV.editing=+b.dataset.pedit;renderEditor();});
+  v.querySelectorAll("[data-pdel]").forEach(b=>{let armed=false;b.onclick=async()=>{if(!armed){armed=true;b.textContent="Wirklich löschen?";setTimeout(()=>{armed=false;b.textContent="Löschen";},3000);return;}await NDB.del("passages",+b.dataset.pdel);render();};});
+  $("nExp").onclick=async()=>{const fl=await NDB.all("files"),pl=await NDB.all("passages");const b64=async bl=>bl?await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(bl);}):null;
+    const out={kind:"klangwerkstatt-noten",files:await Promise.all(fl.map(async x=>({...x,blob:await b64(x.blob)}))),passages:await Promise.all(pl.map(async x=>({...x,crop:await b64(x.crop)})))};
+    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(out)],{type:"application/json"}));a.download="klangwerkstatt-noten-"+new Date().toISOString().slice(0,10)+".json";a.click();};
+  $("nImp").onchange=async e=>{const fi=e.target.files[0];if(!fi)return;try{const d=JSON.parse(await fi.text());if(d.kind!=="klangwerkstatt-noten")throw 0;
+    const toBlob=async u=>u?await (await fetch(u)).blob():null;
+    for(const x of d.files)await NDB.put("files",{...x,blob:await toBlob(x.blob)});for(const x of d.passages)await NDB.put("passages",{...x,crop:await toBlob(x.crop)});
+    toast("Noten-Sicherung geladen.");render();}catch(x){toast("Das ist keine gültige Noten-Sicherung.");}};
+  if(!f){renderEditor();return;}
+  $("nFile").onchange=e=>{NV.file=+e.target.value;NV.page=1;NV.selecting=false;render();};
+  if($("nPrev")){$("nPrev").onclick=()=>{NV.page=Math.max(1,NV.page-1);render();};$("nNextP").onclick=()=>{NV.page=Math.min(f.pages,NV.page+1);render();};}
+  $("nSel").onclick=()=>{NV.selecting=!NV.selecting;render();};
+  {let armed=false;$("nDelF").onclick=async e=>{if(!armed){armed=true;e.target.textContent="Stück und Markierungen löschen?";setTimeout(()=>{armed=false;e.target.textContent="Stück löschen";},3500);return;}
+    await NDB.del("files",f.id);for(const q of ps.filter(q=>q.fileId===f.id))await NDB.del("passages",q.id);pdfDocs.delete(f.id);NV.file=null;render();};}
+  const can=$("nCan"),ov=$("nOv");
+  try{await renderSheet(f,NV.page,can,$("nWrap").clientWidth||700);}catch(x){ov.innerHTML='<p style="padding:12px;color:#333">Diese Seite lässt sich nicht anzeigen.</p>';return;}
+  ps.filter(q=>q.fileId===f.id&&q.page===NV.page).forEach(q=>{const d=document.createElement("div");d.className="box";Object.assign(d.style,{left:q.rect.x*100+"%",top:q.rect.y*100+"%",width:q.rect.w*100+"%",height:q.rect.h*100+"%"});
+    const sp=document.createElement("span");sp.textContent=q.name;d.appendChild(sp);ov.appendChild(d);});
+  if(NV.selecting){let st=null,box=null;
+    const pt=e=>{const r=ov.getBoundingClientRect();return{x:clamp((e.clientX-r.left)/r.width,0,1),y:clamp((e.clientY-r.top)/r.height,0,1)};};
+    ov.onpointerdown=e=>{e.preventDefault();ov.setPointerCapture(e.pointerId);st=pt(e);box=document.createElement("div");box.className="box new";ov.appendChild(box);};
+    ov.onpointermove=e=>{if(!st)return;const c=pt(e);Object.assign(box.style,{left:Math.min(st.x,c.x)*100+"%",top:Math.min(st.y,c.y)*100+"%",width:Math.abs(c.x-st.x)*100+"%",height:Math.abs(c.y-st.y)*100+"%"});};
+    ov.onpointerup=async e=>{if(!st)return;const c=pt(e);const rect={x:Math.min(st.x,c.x),y:Math.min(st.y,c.y),w:Math.abs(c.x-st.x),h:Math.abs(c.y-st.y)};st=null;
+      if(rect.w<.03||rect.h<.015){box.remove();return;}
+      const crop=await cropBlob(can,rect);const n=ps.filter(q=>q.fileId===f.id).length+1;
+      const q={id:Date.now(),fileId:f.id,page:NV.page,rect,crop,name:f.name+" · Stelle "+n,notes:[],target:80,sub:2,even:false,curBpm:null,best:null,history:[],created:Date.now()};
+      await NDB.put("passages",q);NV.selecting=false;NV.editing=q.id;await render();};}
+  renderEditor();}
+async function renderEditor(){const host=document.getElementById("nEdit");if(!host)return;if(!NV.editing){host.innerHTML="";return;}
+  const q=await NDB.get("passages",NV.editing);if(!q){NV.editing=null;host.innerHTML="";return;}
+  const rng=[];for(let m=Math.min(34,S().low-3);m<=Math.max(S().high+7,62);m++)rng.push(m);
+  host.innerHTML=`<div class="card stack" id="edCard"><div class="row" style="justify-content:space-between"><h2>Passage einrichten</h2><button class="btn ghost" id="eClose">Schließen</button></div>
+    ${q.crop?`<img class="passimg" id="eImg" alt="Ausschnitt" style="align-self:center">`:""}
+    <div class="grid2"><label class="field">Name<input type="text" id="eName" value="${esc(q.name)}" style="font:inherit;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:7px 9px"></label>
+      <label class="field">Zieltempo (BPM, wie in den Noten)<input type="number" id="eTarget" min="30" max="240" value="${q.target}"></label>
+      <label class="field">Metronom zählt<select id="eSub">${[[1,"Viertel (1 Ton pro Schlag)"],[2,"Achtel (2 Töne pro Schlag)"],[4,"Sechzehntel (4 Töne pro Schlag)"]].map(([v2,t])=>`<option value="${v2}" ${(q.sub||2)==v2?"selected":""}>${t}</option>`).join("")}</select></label>
+      <label class="field">Rhythmus<select id="eEven"><option value="0" ${!q.even?"selected":""}>unregelmäßig (Länge in Schlägen unten)</option><option value="1" ${q.even?"selected":""}>gleichmäßige Notenwerte</option></select></label>
+      <label class="field">Länge in Schlägen (optional)<input type="number" id="eBeats" min="1" max="64" value="${q.beats||""}" placeholder="automatisch"></label>
+      <label class="field">Starttempo (BPM)<input type="number" id="eCur" min="30" max="240" value="${q.curBpm||Math.max(40,Math.round(q.target*.6))}"></label></div>
+    <div><div class="eyebrow">Töne der Passage (${q.notes.length})</div><div class="chips" id="eChips" style="margin-top:6px">${q.notes.map((m,i)=>`<button data-i="${i}" title="Ton entfernen">${short(m)} ×</button>`).join("")||'<span class="small muted">Noch keine Töne.</span>'}</div></div>
+    <div class="stack"><div class="row"><button class="btn primary" id="eRec">Töne einspielen</button><span class="small muted" id="eRecInfo">Spiel die Passage langsam und deutlich. Die App erkennt die Töne.</span></div>
+      <div class="row"><input type="text" id="eTxt" placeholder="oder eintippen, z. B.  F G A B c d es f" style="flex:1;min-width:0;font:inherit;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:7px 9px"><button class="btn" id="eAdd">Anhängen</button></div>
+      <div class="row"><select id="eOne">${rng.map(m=>`<option value="${m}" ${m===46?"selected":""}>${short(m)}</option>`).join("")}</select><button class="btn" id="eAddOne">+ Ton</button><button class="btn ghost danger" id="eClear">Alle Töne löschen</button></div>
+      <p class="small muted">Notennamen wie gedruckt: großes F = tiefes F, kleines f = f, f' oder f1 = f¹; B = B♭, H = h. ${S().notation==="bb"?"Du nutzt B♭-Notation: Eingaben gelten als geschriebene Töne.":""}</p></div>
+    <div class="row"><button class="btn primary" id="eSave">Speichern</button></div></div>`;
+  if(q.crop)document.getElementById("eImg").src=URL.createObjectURL(q.crop);
+  host.scrollIntoView({behavior:"smooth",block:"start"});
+  const $=id=>document.getElementById(id);
+  const collect=()=>{q.name=$("eName").value.trim()||q.name;q.target=clamp(+$("eTarget").value||80,30,240);q.sub=+$("eSub").value;q.even=$("eEven").value==="1";
+    q.beats=+$("eBeats").value||null;q.curBpm=clamp(+$("eCur").value||40,30,240);};
+  const saveRe=async()=>{collect();await NDB.put("passages",q);renderEditor();};
+  $("eClose").onclick=()=>{NV.editing=null;render();};
+  $("eSave").onclick=async()=>{collect();await NDB.put("passages",q);NV.editing=null;toast("Passage gespeichert.");render();};
+  $("eChips").querySelectorAll("[data-i]").forEach(b=>b.onclick=()=>{q.notes.splice(+b.dataset.i,1);saveRe();});
+  $("eAddOne").onclick=()=>{q.notes.push(+$("eOne").value);saveRe();};
+  $("eClear").onclick=()=>{q.notes=[];saveRe();};
+  $("eAdd").onclick=()=>{const r=parseNotes($("eTxt").value);if(r.bad.length)toast("Nicht erkannt: "+r.bad.join(", "));q.notes.push(...r.notes);saveRe();};
+  let recOff=null,rec=[];
+  $("eRec").onclick=async()=>{if(recOff){recOff();recOff=null;const ns=segmentNotes(rec,110,2).map(n=>n.k);q.notes=ns;$("eRec").textContent="Töne einspielen";
+      toast(ns.length+" Töne erkannt. Prüf sie und entferne Fehler mit Antippen.");saveRe();return;}
+    try{await audioStart();}catch(e){return micError(e);}rec=[];const t0=Eng.ctx.currentTime;
+    recOff=on(fr=>{rec.push({...fr,at:Eng.ctx.currentTime});});$("eRec").textContent="Stopp";$("eRecInfo").textContent="Aufnahme läuft … spiel jetzt die Passage. Danach Stopp.";
+    const live=setInterval(()=>{if(!recOff){clearInterval(live);return;}const ns=segmentNotes(rec,110,2);$("eRecInfo").textContent="Erkannt: "+ns.map(n=>short(n.k)).join(" ");},400);};}
 
 /* ---------- Beispieldaten (nur Ansicht) ---------- */
 function loadDemo(){const base=Date.now()-15*7*864e5;let seed=7;const rnd=()=>{seed=(seed*9301+49297)%233280;return seed/233280;};
