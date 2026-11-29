@@ -28,3 +28,8 @@ Start: Standortbestimmung (= Startwert). Danach 3 Phasen à 12 Einheiten, an fre
 Nach jeder Phase: Zwischenprüfung gegen Zielwerte (aus dem Startwert berechnet).
 Laufende Überwachung: Status je Ziel (auf Kurs / knapp / hinterher), Ziellinien in den Kurven,
 Regelmäßigkeit pro Kalenderwoche. Phase bei Bedarf um 2 Wochen verlängerbar.
+
+## Einzelübungen, Dauer, Stufen
+- Reiter **Übungen**: jeder Block einzeln startbar, mit eigenen Einstellungen (zählt nicht in Plan/Zielkurven).
+- **Dauer** je Training wählbar: 15 / 20 / 30 / 45 min. Die Blöcke laufen auf Zeit, mindestens so lange wie gewählt.
+- **Fingerübung in Stufen**: Leicht (Viertel), Mittel (Achtel), Schwer (Sechzehntel), jeweils mit eigenem Tempo.

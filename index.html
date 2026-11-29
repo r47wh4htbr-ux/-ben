@@ -149,6 +149,7 @@ td.n,th.n{text-align:right;font-family:var(--font-mono);font-variant-numeric:tab
     </div>
     <nav class="tabs" aria-label="Bereiche">
       <button data-tab="heute" aria-current="true">Heute</button>
+      <button data-tab="uebungen">Übungen</button>
       <button data-tab="entwicklung">Entwicklung</button>
       <button data-tab="stimmgeraet">Stimmgerät</button>
       <button data-tab="einstellungen">Einstellungen</button>
@@ -163,9 +164,15 @@ td.n,th.n{text-align:right;font-family:var(--font-mono);font-variant-numeric:tab
 /* ================= Storage ================= */
 const KEY="klangwerkstatt.v1";
 const DEFAULTS={a4:442,notation:"concert",low:41,high:53,toneSec:8,metroSound:true,gateDb:-50,
-  tempos:{fdur:60,terz:56,chrom:56},theme:"auto"};
+  sessionMin:15,fingerLevel:"leicht",
+  ftempo:{leicht:{fdur:60,terz:56,chrom:56},mittel:{fdur:60,terz:56,chrom:56},schwer:{fdur:50,terz:46,chrom:46}},
+  single:{},theme:"auto"};
 let DB={settings:structuredClone(DEFAULTS),sessions:[],plan:null,demoPlan:null};
-function load(){try{const r=localStorage.getItem(KEY);if(r){const d=JSON.parse(r);DB={settings:{...structuredClone(DEFAULTS),...d.settings,tempos:{...DEFAULTS.tempos,...(d.settings||{}).tempos}},sessions:d.sessions||[],plan:d.plan||null,demoPlan:d.demoPlan||null};if(!DB.settings.a4set){DB.settings.a4=442;DB.settings.a4set=true;}}}catch(e){}}
+function mergeSettings(o){o=o||{};const st={...structuredClone(DEFAULTS),...o};st.ftempo=structuredClone(DEFAULTS.ftempo);
+  if(o.tempos&&!o.ftempo)st.ftempo.mittel={...st.ftempo.mittel,...o.tempos};
+  if(o.ftempo)for(const l in st.ftempo)st.ftempo[l]={...st.ftempo[l],...(o.ftempo[l]||{})};
+  delete st.tempos;st.single={...(o.single||{})};return st;}
+function load(){try{const r=localStorage.getItem(KEY);if(r){const d=JSON.parse(r);DB={settings:mergeSettings(d.settings),sessions:d.sessions||[],plan:d.plan||null,demoPlan:d.demoPlan||null};if(!DB.settings.a4set){DB.settings.a4=442;DB.settings.a4set=true;}}}catch(e){}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(DB));}catch(e){}}
 load();
 const S=()=>DB.settings;
@@ -259,11 +266,17 @@ function droneToggle(m){if(drone){drone.g.gain.setTargetAtTime(0,Eng.ctx.current
   lp.type="lowpass";lp.frequency.value=freqOf(m)*3;g.gain.value=0;g.gain.setTargetAtTime(.12,c.currentTime,.1);o.connect(lp).connect(g).connect(c.destination);o.start();drone={o,g};return true;}
 
 /* ================= Ablaufsteuerung ================= */
-const Ctl={abort:false,skip:false,pause:false};
+const Ctl={abort:false,skip:false,pause:false,next:false,pausedMs:0};
 class Abort extends Error{}
 const now=()=>performance.now();
-async function sleep(ms){let t=0;while(t<ms){if(Ctl.abort)throw new Abort();if(Ctl.skip)return"skip";await new Promise(r=>setTimeout(r,40));if(!Ctl.pause)t+=40;}}
-async function waitPaused(){while(Ctl.pause){if(Ctl.abort)throw new Abort();await new Promise(r=>setTimeout(r,80));}}
+async function sleep(ms){let t=0;while(t<ms){if(Ctl.abort)throw new Abort();if(Ctl.skip||Ctl.next)return"skip";await new Promise(r=>setTimeout(r,40));if(!Ctl.pause)t+=40;else Ctl.pausedMs+=40;}}
+async function waitPaused(){while(Ctl.pause){if(Ctl.abort)throw new Abort();await new Promise(r=>setTimeout(r,80));Ctl.pausedMs+=80;}}
+function resetCtl(){Object.assign(Ctl,{abort:false,skip:false,pause:false,next:false,pausedMs:0});}
+function bStart(){Ctl.next=false;return{t:now(),p:Ctl.pausedMs};}
+const bEl=b=>now()-b.t-(Ctl.pausedMs-b.p);
+const activeMs=()=>now()-R.t0-Ctl.pausedMs;
+const mmHalf=ms=>mmss(Math.max(30000,Math.round(ms/30000)*30000));
+const mmss=ms=>{const s=Math.max(0,Math.round(ms/1000));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");};
 
 /* ---------- Runner UI ---------- */
 const R={};
@@ -291,16 +304,19 @@ function runnerOpen(title){
    </div>
    <div class="controls">
      <button class="btn" id="rPause">Pause</button>
-     <button class="btn" id="rSkip">Überspringen</button>
+     <button class="btn" id="rSkip">Ton überspringen</button>
+     <button class="btn" id="rNext">Nächster Block</button>
      <button class="btn ghost danger" id="rStop">Abbrechen</button>
    </div></div>`;
   ["Block","Title","Clock","Prog","Phase","Breath","Note","Sub","Valves","Alt","Beats","Seq","Tuner","Needle","Pur","PurV","Lvl","LvlV","Ring","Tip"].forEach(k=>R[k]=document.getElementById("r"+k));
   document.getElementById("rPause").onclick=e=>{Ctl.pause=!Ctl.pause;e.target.textContent=Ctl.pause?"Weiter":"Pause";};
   document.getElementById("rSkip").onclick=()=>{Ctl.skip=true;};
+  document.getElementById("rNext").onclick=()=>{Ctl.next=true;};
   let armed=false;document.getElementById("rStop").onclick=e=>{if(!armed){armed=true;e.target.textContent="Wirklich abbrechen?";setTimeout(()=>{armed=false;e.target.textContent="Abbrechen";},3000);}else{Ctl.abort=true;}};
-  R.target=null;R.t0=now();
+  R.target=null;R.t0=now();R.targetMs=null;
   R.off=on(fr=>liveUpdate(fr));
-  R.clock=setInterval(()=>{if(!Ctl.pause){const s=Math.floor((now()-R.t0)/1000);R.Clock.textContent=String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");}},500);
+  R.clock=setInterval(()=>{if(Ctl.pause)return;const a=activeMs();R.Clock.textContent=mmss(a)+(R.targetMs?" / "+mmss(R.targetMs):"");
+    if(R.targetMs)R.Prog.style.width=clamp(a/R.targetMs,0,1)*100+"%";},500);
 }
 function runnerClose(){const el=document.getElementById("runner");el.hidden=true;el.innerHTML="";document.body.style.overflow="";if(R.off)R.off();clearInterval(R.clock);releaseWake();}
 let smooth=[];
@@ -320,7 +336,7 @@ function setNote(m,tip){R.target=m;
 function valves(f){R.Valves.innerHTML=[1,2,3,4].map(v=>`<span class="${v===4?"v4 ":""}${f.includes(String(v))?"on":""}">${v}</span>`).join("");}
 const phase=t=>{R.Phase.textContent=t;};
 const ring=p=>{R.Ring.style.width=clamp(p,0,1)*100+"%";};
-function prog(p){R.Prog.style.width=clamp(p,0,1)*100+"%";}
+function prog(p){if(R.targetMs)return;R.Prog.style.width=clamp(p,0,1)*100+"%";}
 function block(name,title){R.Block.textContent=name;R.Title.textContent=title;R.Seq.innerHTML="";R.Beats.innerHTML="";R.Breath.hidden=true;R.Tuner.hidden=false;ring(0);}
 let wake=null;async function keepAwake(){try{wake=await navigator.wakeLock?.request("screen");}catch(e){}}
 function releaseWake(){try{wake&&wake.release();}catch(e){}wake=null;}
@@ -363,7 +379,7 @@ async function metroRecord(bpm,countIn,beats,onBeat){
   for(let i=0;i<total;i++)click(t0+i*spb,i%4===0);
   R.Beats.innerHTML="<b></b><b></b><b></b><b></b>";const bs=[...R.Beats.children];
   const rec=[];const off=on(f=>rec.push({...f,at:c.currentTime}));
-  try{while(c.currentTime<t0+total*spb+.2){if(Ctl.abort)throw new Abort();if(Ctl.skip){Ctl.skip=false;return null;}
+  try{while(c.currentTime<t0+total*spb+.2){if(Ctl.abort)throw new Abort();if(Ctl.skip||Ctl.next){Ctl.skip=false;return null;}
       const b=Math.floor((c.currentTime-t0)/spb);bs.forEach((e,i)=>e.classList.toggle("on",b>=0&&i===((b%4)+4)%4));
       if(b<countIn)phase(b<0?"Bereit …":"Einzählen "+(b+1)+" / "+countIn);else onBeat&&onBeat(b-countIn,(c.currentTime-t0)/spb-countIn);
       await new Promise(r=>setTimeout(r,30));}
@@ -404,48 +420,64 @@ async function stepBreath(){block("1 · Ankommen","Atmung");R.Tuner.hidden=true;
   Ctl.skip=false;R.Breath.hidden=true;R.Tuner.hidden=false;}
 async function stepTune(res){block("1 · Ankommen","Stimmton");const m=inRange(46)?46:S().low;setNote(m,TIPS.tune);
   res.tuning=await holdTone(m,6);await sleep(800);Ctl.skip=false;}
-async function stepLong(res,sec,mode="steady"){const list=longToneList();res.longtones=[];res.mode=mode;
-  const nm={steady:"Lange Töne",swell:"Schwelltöne",soft:"Lange leise Töne"}[mode];
-  for(let i=0;i<list.length;i++){const m=list[i];block("2 · Klangqualität",nm+" "+(i+1)+" / "+list.length);
-    setNote(m,mode==="steady"?(m>=50?TIPS.high:TIPS.low):TIPS[mode]);const r=await holdTone(m,sec);if(r)res.longtones.push(r);
-    prog(.1+.28*(i+1)/list.length);phase("Atmen");if(await sleep(3500)==="skip")Ctl.skip=false;}}
+async function stepLong(res,o){const base=longToneList().filter(o.filter||(()=>true));if(!base.length)return;res.longtones=res.longtones||[];res.mode=o.mode;
+  const nm={steady:"Lange Töne",swell:"Schwelltöne",soft:"Lange leise Töne"}[o.mode];const b=bStart();let pass=0,k=0;const tot=o.passes?base.length*o.passes:0;
+  outer:while(true){const list=pass%2?[...base].reverse():base;
+    for(const m of list){k++;block("2 · Klangqualität",nm+" · Ton "+k+(tot?" / "+tot:""));
+      setNote(m,o.mode==="steady"?(m>=50?TIPS.high:TIPS.low):TIPS[o.mode]);
+      const r=await holdTone(m,o.sec);if(r)res.longtones.push(r);
+      if(Ctl.next)break outer;if(tot)prog(k/tot);if(o.budget&&bEl(b)>=o.budget)break outer;
+      phase("Atmen");if(await sleep(3500)==="skip"){Ctl.skip=false;if(Ctl.next)break outer;}}
+    pass++;if(o.passes?pass>=o.passes:!o.budget)break;}
+  Ctl.next=false;Ctl.skip=false;}
 function analyzeSlur(rec,lo,hi,spb){if(!rec)return null;const fr=rec.frames.filter(voiced);if(fr.length<10)return{lo,hi,clean:0,hiRuns:0,hiPurity:0,loPurity:0};
   let L=[],H=[],O=0;for(const f of fr){if(Math.abs(f.midi-lo)<.5)L.push(f);else if(Math.abs(f.midi-hi)<.5)H.push(f);else O++;}
   const runs=[];let cur=null;for(const f of rec.frames){const k=voiced(f)?(Math.abs(f.midi-hi)<.5?"H":Math.abs(f.midi-lo)<.5?"L":"O"):"-";
     if(cur&&cur.k===k)cur.e=f.at;else{cur={k,s:f.at,e:f.at};runs.push(cur);}}
   const hiRuns=runs.filter(r=>r.k==="H"&&r.e-r.s>=Math.min(.4,spb*.8)).length;
   return{lo,hi,clean:Math.round((L.length+H.length)/fr.length*100),hiRuns,hiPurity:Math.round(purityOf(mean(H.map(f=>hnrOf(f.c))))||0),loPurity:Math.round(purityOf(mean(L.map(f=>hnrOf(f.c))))||0)};}
-async function stepSlurs(res,{bpm=60,beats=2}={}){const list=slurList();res.slurs=[];const nN=Math.round(12/beats);
-  for(let i=0;i<list.length;i++){const[lo,hi,fg]=list[i];block("3 · Tonhöhe & Höhe","Lippenbindung "+(i+1)+" / "+list.length);
-    setNote(lo,TIPS.slur);R.Sub.textContent=short(lo)+" ↔ "+short(hi)+" · gleicher Griff";
+async function stepSlurs(res,o){const list=slurList();if(!list.length)return;res.slurs=res.slurs||[];const beats=o.beats||2,bpm=o.bpm||60,nN=Math.round(12/beats);
+  const b=bStart();let k=0,pass=0;const tot=o.passes?list.length*o.passes:0;
+  outer:while(true){for(const[lo,hi]of list){k++;block("3 · Tonhöhe & Höhe","Lippenbindung "+k+(tot?" / "+tot:""));
+    setNote(lo,TIPS.slur);R.Sub.textContent=short(lo)+" ↔ "+short(hi)+" · gleicher Griff · "+(beats===2?"Halbe":"Viertel")+" · "+bpm+" BPM";
     R.Seq.innerHTML=Array.from({length:nN},(_,j)=>j%2?hi:lo).map(m=>`<span>${short(m)}</span>`).join("");const cells=[...R.Seq.children];
-    R.Sub.textContent+=" · "+bpm+" BPM";
-    const rec=await metroRecord(bpm,4,12,(b)=>{const k=Math.floor(b/beats);cells.forEach((c,j)=>c.classList.toggle("now",j===k));
-      const m=k%2?hi:lo;if(R.target!==m){R.target=m;R.Note.textContent=label(m).main;}phase(k%2?"oben":"unten");});
-    const a=analyzeSlur(rec,lo,hi,beats*60/bpm);if(a)res.slurs.push(a);prog(.38+.17*(i+1)/list.length);
-    phase("Atmen");if(await sleep(2500)==="skip")Ctl.skip=false;}}
-async function stepClimb(res,dir){const up=dir>0;const start=up?Math.max(50,S().low):Math.min(41,S().low);const lim=up?Math.min(S().high+5,67):Math.max(S().low-6,34);
+    const rec=await metroRecord(bpm,4,12,(bt)=>{const q=Math.floor(bt/beats);cells.forEach((c,j)=>c.classList.toggle("now",j===q));
+      const m=q%2?hi:lo;if(R.target!==m){R.target=m;R.Note.textContent=label(m).main;}phase(q%2?"oben":"unten");});
+    const a=analyzeSlur(rec,lo,hi,beats*60/bpm);if(a)res.slurs.push(a);
+    if(Ctl.next)break outer;if(tot)prog(k/tot);if(o.budget&&bEl(b)>=o.budget)break outer;
+    phase("Atmen");if(await sleep(2500)==="skip"){Ctl.skip=false;if(Ctl.next)break outer;}}
+    pass++;if(o.passes?pass>=o.passes:!o.budget)break;}
+  Ctl.next=false;Ctl.skip=false;}
+async function stepClimb(res,dir){Ctl.next=false;const up=dir>0;const start=up?Math.max(50,S().low):Math.min(41,S().low);const lim=up?Math.min(S().high+5,67):Math.max(S().low-6,34);
   let best=null;const tried=[];
   for(let m=start;up?m<=lim:m>=lim;m+=dir){block("3 · Tonhöhe & Höhe",up?"Höhen-Test":"Tiefen-Test");setNote(m,TIPS.climb);
-    const r=await holdTone(m,3,{wait:7000});if(!r)break;tried.push(r);
+    const r=await holdTone(m,3,{wait:7000});if(!r||Ctl.next)break;tried.push(r);
     const ok=!r.missed&&r.dur>=2.4&&r.purity>=35&&Math.abs(r.cents)<35;
     if(ok)best=m;else{phase("Hier ist heute die Grenze.");await sleep(1500);Ctl.skip=false;break;}
-    phase("Gut. Atmen …");if(await sleep(2500)==="skip")Ctl.skip=false;}
+    phase("Gut. Atmen …");if(await sleep(2500)==="skip"){Ctl.skip=false;if(Ctl.next)break;}}
+  Ctl.next=false;Ctl.skip=false;
   if(up){res.highest=best;res.climbUp=tried;}else{res.lowest=best;res.climbDown=tried;}}
-async function stepMatch(res,ref="all"){const pool=[S().low,46,50,S().high,48,45,52,43].filter(inRange);const list=[...new Set(pool)].slice(0,8);res.match=[];
-  for(let i=0;i<list.length;i++){const m=list[i];block("4 · Intonation","Hören & Treffen "+(i+1)+" / "+list.length);
-    const withRef=ref==="all"||i===0;
-    if(withRef){setNote(m,TIPS.match);phase("Zuhören …");refTone(m,1.6);if(await sleep(2300)==="skip"){Ctl.skip=false;continue;}}
-    else{setNote(m,TIPS.memory);phase("Aus dem Gedächtnis");if(await sleep(1500)==="skip"){Ctl.skip=false;continue;}}
-    const r=await holdTone(m,2.5,{wait:6000});if(r){r.ref=withRef;res.match.push(r);}prog(.62+.13*(i+1)/list.length);
-    if(await sleep(1200)==="skip")Ctl.skip=false;}}
-async function fingerAttempt(seq,bpm,title){block("5 · Fingerfertigkeit",title);setNote(null,TIPS.finger);R.freeNote=true;R.Sub.textContent=bpm+" BPM · Achtel";
+async function stepMatch(res,o){const pool=[...new Set([S().low,46,50,S().high,48,45,52,43].filter(inRange))];res.match=res.match||[];const b=bStart();const tot=o.count||0;
+  for(let i=0;;i++){if(tot&&i>=tot)break;if(!tot&&!o.budget&&i>=pool.length)break;
+    const m=i<pool.length?pool[i]:pool[Math.floor(Math.random()*pool.length)];
+    block("4 · Intonation",(o.ref==="all"?"Hören & Treffen ":"Aus dem Gedächtnis ")+(i+1)+(tot?" / "+tot:""));
+    const withRef=o.ref==="all"||i===0;
+    if(withRef){setNote(m,TIPS.match);phase("Zuhören …");refTone(m,1.6);if(await sleep(2300)==="skip"){Ctl.skip=false;if(Ctl.next)break;continue;}}
+    else{setNote(m,TIPS.memory);phase("Aus dem Gedächtnis");if(await sleep(1500)==="skip"){Ctl.skip=false;if(Ctl.next)break;continue;}}
+    const r=await holdTone(m,2.5,{wait:6000});if(r){r.ref=withRef;res.match.push(r);}
+    if(Ctl.next)break;if(tot)prog((i+1)/tot);if(o.budget&&bEl(b)>=o.budget)break;
+    if(await sleep(1200)==="skip"){Ctl.skip=false;if(Ctl.next)break;}}
+  Ctl.next=false;Ctl.skip=false;}
+const LEVELS={leicht:{name:"Leicht",sub:1,val:"Viertel"},mittel:{name:"Mittel",sub:2,val:"Achtel"},schwer:{name:"Schwer",sub:4,val:"Sechzehntel"}};
+const LVKEYS=["leicht","mittel","schwer"];
+async function fingerAttempt(seq,bpm,title,sub=2){block("5 · Fingerfertigkeit",title);setNote(null,TIPS.finger);R.freeNote=true;
+  R.Sub.textContent=bpm+" BPM · "+({1:"Viertel",2:"Achtel",4:"Sechzehntel"}[sub]);
   R.Seq.innerHTML=seq.map(m=>`<span>${short(m)}</span>`).join("");const cells=[...R.Seq.children];
-  const beats=Math.ceil(seq.length/2)+2;
-  const rec=await metroRecord(bpm,4,beats,(b,pos)=>{const k=Math.floor(pos*2);cells.forEach((c,j)=>c.classList.toggle("now",j===k));
+  const beats=Math.ceil(seq.length/sub)+2;
+  const rec=await metroRecord(bpm,4,beats,(b,pos)=>{const k=Math.floor(pos*sub);cells.forEach((c,j)=>c.classList.toggle("now",j===k));
     const m=seq[k];if(m!=null){valves(FING[m]||"");phase("Spielen");}else phase("Ausklingen");});
   R.freeNote=false;if(!rec)return null;
-  const noteDur=rec.spb/2;const got=segmentNotes(rec.frames,Math.max(45,noteDur*1000*.3));
+  const noteDur=rec.spb/sub;const got=segmentNotes(rec.frames,Math.max(45,noteDur*1000*.3));
   const match=lcsAlign(seq,got);const hits=match.filter(Boolean);
   cells.forEach((c,j)=>{c.classList.remove("now");c.classList.add(match[j]?"ok":"miss");});
   const on=hits.map(h=>h.start);const ioi=[];for(let i=1;i<on.length;i++)ioi.push(on[i]-on[i-1]);
@@ -453,15 +485,22 @@ async function fingerAttempt(seq,bpm,title){block("5 · Fingerfertigkeit",title)
   const acc=Math.round(hits.length/seq.length*100);const even=isNaN(cv)?null:Math.round(clamp(100-cv*250,0,100));
   phase(acc>=90?"Sauber! "+acc+" % richtig":acc>=70?acc+" % richtig – weiter so":acc+" % richtig – langsam & genau");
   await sleep(2600);Ctl.skip=false;return{acc,even,bpm};}
-async function stepFinger(res,idx){const pid=ROT[idx%ROT.length],P=PATTERNS[pid],seq=P.make();const bpm=S().tempos[pid];
-  const att=[];for(let k=0;k<3;k++){const a=await fingerAttempt(seq,bpm,P.name+" · Versuch "+(k+1)+" / 3");if(a)att.push(a);prog(.76+.17*(k+1)/3);}
-  const best2=[...att].sort((a,b)=>b.acc-a.acc).slice(0,2);const avg=mean(best2.map(a=>a.acc));
-  let next=bpm;if(att.length>=2&&avg>=90)next=bpm+4;else if(att.length>=2&&avg<70)next=Math.max(40,bpm-4);
-  S().tempos[pid]=next;res.finger={pattern:pid,bpm,next,attempts:att};}
-async function stepLadder(res){const seq=PATTERNS.fdur.make();const steps=[60,72,84,96,108,120,132,144];let best=null;const tries=[];
-  for(const b of steps){const a=await fingerAttempt(seq,b,"Tempo-Leiter · F-Dur");if(!a)break;tries.push(a);if(a.acc>=85)best=b;else break;}
-  res.ladder={best,tries};}
-async function stepPP(res){block("6 · Ausklang","Leiser tiefer Ton");const m=S().low;setNote(m,TIPS.pp);res.pp=await holdTone(m,8);Ctl.skip=false;prog(1);}
+function adaptTempo(att,bpm){if(att.length<2)return bpm;const avg=mean([...att].sort((a,b)=>b.acc-a.acc).slice(0,2).map(a=>a.acc));
+  return avg>=90?bpm+4:avg<70?Math.max(30,bpm-4):bpm;}
+async function stepFinger(res,o){Ctl.next=false;const pid=o.pid,P=PATTERNS[pid],seq=P.make(),lv=o.level||"leicht",L=LEVELS[lv];
+  let bpm=o.bpm||S().ftempo[lv][pid];const start=bpm;const att=[];let round=[];const b=bStart();const tot=o.attempts||0;const adapt=o.adapt!==false;
+  for(let k=0;;k++){const a=await fingerAttempt(seq,bpm,P.name+" · "+L.name+" · Versuch "+(k+1)+(tot?" / "+tot:""),L.sub);
+    if(Ctl.next)break;if(a){att.push(a);round.push(a);}
+    if(tot)prog((k+1)/tot);
+    if(round.length>=3){if(adapt){const nb=adaptTempo(round,bpm);if(nb!==bpm){phase(nb>bpm?"Sauber – Tempo steigt auf "+nb+" BPM":"Tempo runter auf "+nb+" BPM");await sleep(1800);Ctl.skip=false;}bpm=nb;}round=[];}
+    if(tot?k+1>=tot:(!o.budget||bEl(b)>=o.budget)&&k+1>=3)break;}
+  if(adapt&&round.length>=2)bpm=adaptTempo(round,bpm);
+  if(adapt)S().ftempo[lv][pid]=bpm;save();Ctl.next=false;Ctl.skip=false;
+  res.finger={pattern:pid,level:lv,bpm:start,next:bpm,attempts:att};}
+async function stepLadder(res){const seq=PATTERNS.fdur.make();const steps=[40,50,60,72,84,96,108,120,132,144];let best=null;const tries=[];
+  for(const b of steps){const a=await fingerAttempt(seq,b,"Tempo-Leiter · F-Dur in Achteln",2);if(!a||Ctl.next)break;tries.push(a);if(a.acc>=85)best=b;else break;}
+  Ctl.next=false;res.ladder={best,tries};}
+async function stepPP(res,sec=8){Ctl.next=false;block("6 · Ausklang","Leiser tiefer Ton");const m=S().low;setNote(m,TIPS.pp);res.pp=await holdTone(m,sec);Ctl.skip=false;Ctl.next=false;prog(1);}
 
 /* ================= Sitzung ================= */
 function summarize(r){
@@ -475,7 +514,7 @@ function summarize(r){
     highest:r.highest??null,lowest:r.lowest??null,
     slur:(r.slurs||[]).length?Math.round(mean(r.slurs.map(s=>s.clean))):null,
     ppPur:r.pp&&!r.pp.missed?r.pp.purity:null,
-    finger:r.finger?{p:r.finger.pattern,bpm:r.finger.bpm,acc:Math.round(mean(r.finger.attempts.map(a=>a.acc)))||0}:null,
+    finger:r.finger?{p:r.finger.pattern,lv:r.finger.level||"mittel",bpm:r.finger.bpm,acc:Math.round(mean(r.finger.attempts.map(a=>a.acc)))||0}:null,
     ladder:r.ladder?r.ladder.best:null,
     dyn:r.mode==="swell"&&lt.some(x=>x.dyn!=null)?Math.round(mean(lt.filter(x=>x.dyn!=null).map(x=>x.dyn))):null};}
 /* ================= 12-Wochen-Plan ================= */
@@ -509,7 +548,7 @@ const GOALS=[
  {k:"highest",n:"Höchster sauberer Ton",dir:1,steps:[0,1,2],note:true},
  {k:"ladder",n:"Fingertempo F-Dur (Test)",dir:1,steps:[8,16,24],testOnly:true,unit:" BPM"}];
 function planOf(sessions,plan){if(!plan)return null;const base=sessions.find(s=>s.id===plan.baselineId);if(!base)return null;
-  const after=sessions.filter(s=>s.id>base.id),ends=after.filter(s=>s.role==="phaseEnd");
+  const after=sessions.filter(s=>s.id>base.id&&s.type!=="single"),ends=after.filter(s=>s.role==="phaseEnd");
   const phase=Math.min(ends.length,3),lastEnd=ends.length?ends[ends.length-1]:base;
   const trainings=after.filter(s=>s.type==="training"&&s.id>lastEnd.id).length;
   const len=phase<3?plan.len[phase]:0,totalLen=plan.len.reduce((a,b)=>a+b,0);
@@ -537,25 +576,75 @@ function phaseBar(P){return`<div style="display:grid;grid-template-columns:repea
 function sessionCfg(type,P){if(type==="test")return TESTCFG;const ph=P&&!P.done?PHASES[P.phase]:null;
   return ph?{tone:ph.tone,slur:ph.slur,ref:ph.ref}:{tone:{sec:S().toneSec,mode:"steady"},slur:{bpm:60,beats:2},ref:"all"};}
 
+function budgets(T){const rem=Math.max(0,T-90000-60000-15000);return{long:rem*.32,slurs:rem*.24,match:rem*.16,finger:rem*.28};}
 async function runSession(type,forceBase=false){
   try{await audioStart();}catch(e){return micError(e);}
-  Ctl.abort=false;Ctl.skip=false;Ctl.pause=false;keepAwake();
+  resetCtl();keepAwake();
   const real=DB.sessions.filter(s=>!s.demo);const idx=real.filter(s=>s.type==="training").length;
   const P=planOf(real,DB.plan);const cfg=sessionCfg(type,P);
   let role=null,planPhase=null;if(type==="test"){if(!P||P.done||forceBase)role="baseline";else if(P.due){role="phaseEnd";planPhase=P.phase;}}
   runnerOpen(type==="test"?(role==="phaseEnd"?"Zwischenprüfung":"Standortbestimmung"):"Training");const res={};const t0=Date.now();
+  const T=S().sessionMin*60000;if(type==="training")R.targetMs=T;const bud=budgets(T);
   try{
     await stepBreath();prog(.04);await stepTune(res);prog(.1);
-    await stepLong(res,cfg.tone.sec,cfg.tone.mode);
-    await stepSlurs(res,cfg.slur);await stepClimb(res,1);
-    if(type==="test")await stepClimb(res,-1);
-    await stepMatch(res,cfg.ref);
-    if(type==="test")await stepLadder(res);else await stepFinger(res,idx);
-    await stepPP(res);
+    if(type==="test"){
+      await stepLong(res,{sec:6,mode:"steady",passes:1});
+      await stepSlurs(res,{bpm:60,beats:2,passes:1});await stepClimb(res,1);await stepClimb(res,-1);
+      await stepMatch(res,{ref:"all",count:8});await stepLadder(res);await stepPP(res,8);
+    }else{
+      await stepLong(res,{sec:cfg.tone.sec,mode:cfg.tone.mode,budget:bud.long});
+      await stepSlurs(res,{...cfg.slur,budget:bud.slurs});await stepClimb(res,1);
+      await stepMatch(res,{ref:cfg.ref,budget:bud.match});
+      await stepFinger(res,{pid:ROT[idx%ROT.length],level:S().fingerLevel,budget:Math.max(bud.finger,T-activeMs()-15000)});
+      await stepPP(res,8);
+    }
   }catch(e){if(e instanceof Abort){runnerClose();toast("Sitzung abgebrochen. Nichts gespeichert.");return;}throw e;}
   const sess={id:Date.now(),date:new Date().toISOString(),type,dur:Math.round((Date.now()-t0)/1000),res,sum:summarize(res),
     role,planPhase,phase:P&&!P.done&&type==="training"?P.phase:null};
   DB.sessions.push(sess);if(role==="baseline")DB.plan={baselineId:sess.id,len:[12,12,12],started:sess.date};save();runnerClose();showResult(sess);}
+
+/* ---------- Einzelübungen ---------- */
+const SINGLES={
+  breath:{name:"Atmung & Ankommen",desc:"3 Atemzyklen 4 ein / 8 aus, dann Stimmton.",opts:[],
+    run:async(res,o)=>{await stepBreath();await stepTune(res);}},
+  long:{name:"Lange Töne",desc:"Klangqualität: Reinheit, Stabilität und Ansprache, Ton für Ton.",
+    opts:[["mode","Art",[["steady","gehalten (mf)"],["swell","Schwellton pp → f → pp"],["soft","leise (p)"]]],
+          ["reg","Töne",[["all","alle"],["low","nur tief (bis B)"],["high","nur hoch (ab c)"]]],
+          ["sec","Dauer pro Ton",[[6,"6 s"],[8,"8 s"],[10,"10 s"],[12,"12 s"],[15,"15 s"]],8],
+          ["passes","Durchgänge",[[1,"1"],[2,"2"],[3,"3"]]]],
+    run:async(res,o)=>stepLong(res,{sec:+o.sec,mode:o.mode,passes:+o.passes,filter:o.reg==="low"?m=>m<=46:o.reg==="high"?m=>m>=48:null})},
+  slurs:{name:"Lippenbindungen",desc:"2. ↔ 3. Teilton mit gleichem Griff, mit Metronom.",
+    opts:[["beats","Notenwert",[[2,"Halbe"],[1,"Viertel"]]],["bpm","Tempo",[[50,"50 BPM"],[60,"60 BPM"],[72,"72 BPM"],[84,"84 BPM"],[96,"96 BPM"]],60],["passes","Durchgänge",[[1,"1"],[2,"2"],[3,"3"]]]],
+    run:async(res,o)=>stepSlurs(res,{beats:+o.beats,bpm:+o.bpm,passes:+o.passes})},
+  climb:{name:"Höhen- / Tiefen-Test",desc:"Chromatisch weiter, je 3 s halten, bis es nicht mehr sauber geht.",
+    opts:[["dir","Richtung",[["1","aufwärts (ab d)"],["-1","abwärts (ab F)"]]]],
+    run:async(res,o)=>stepClimb(res,+o.dir)},
+  match:{name:"Intonation",desc:"Ton treffen, mit Referenzton oder aus dem Gedächtnis.",
+    opts:[["ref","Modus",[["all","mit Referenzton"],["first","aus dem Gedächtnis"]]],["count","Anzahl Töne",[[8,"8"],[12,"12"],[16,"16"]]]],
+    run:async(res,o)=>stepMatch(res,{ref:o.ref,count:+o.count})},
+  finger:{name:"Fingerübung",desc:"Mit Metronom. Gezählt werden richtige Töne in richtiger Reihenfolge und die Gleichmäßigkeit.",
+    opts:[["pid","Übung",ROT.map(p=>[p,PATTERNS[p].name])],["level","Stufe",LVKEYS.map(l=>[l,LEVELS[l].name+" ("+LEVELS[l].val+")"])],
+          ["tempo","Tempo",[["auto","gespeichertes Tempo"],[40,"40 BPM"],[50,"50 BPM"],[60,"60 BPM"],[72,"72 BPM"],[84,"84 BPM"],[96,"96 BPM"],[108,"108 BPM"],[120,"120 BPM"]]],
+          ["attempts","Versuche",[[3,"3"],[5,"5"],[10,"10"]]]],
+    run:async(res,o)=>stepFinger(res,{pid:o.pid,level:o.level,bpm:o.tempo==="auto"?null:+o.tempo,attempts:+o.attempts,adapt:o.tempo==="auto"})},
+  pp:{name:"Leiser tiefer Ton",desc:"Pianissimo auf dem tiefsten Übungston, ohne Rauschen.",
+    opts:[["sec","Dauer",[[8,"8 s"],[12,"12 s"],[15,"15 s"]]]],
+    run:async(res,o)=>stepPP(res,+o.sec)}};
+function singleOpts(k){const d={};SINGLES[k].opts.forEach(([key,,ch,def])=>d[key]=String(def??ch[0][0]));return{...d,...(S().single[k]||{})};}
+async function runSingle(k){const X=SINGLES[k],o=singleOpts(k);
+  try{await audioStart();}catch(e){return micError(e);}
+  resetCtl();keepAwake();runnerOpen(X.name);document.getElementById("rNext").textContent="Übung beenden";const res={};const t0=Date.now();
+  try{await X.run(res,o);}catch(e){if(e instanceof Abort){runnerClose();toast("Übung abgebrochen. Nichts gespeichert.");return;}throw e;}
+  const sess={id:Date.now(),date:new Date().toISOString(),type:"single",name:X.name,kind:k,dur:Math.round((Date.now()-t0)/1000),res,sum:summarize(res)};
+  DB.sessions.push(sess);save();runnerClose();showResult(sess);}
+function viewSingles(v){
+  v.innerHTML=`<div class="card"><h2>Einzelübungen</h2><p class="muted small" style="margin-top:6px">Jede Übung startet direkt und läuft für sich. Die Ergebnisse stehen in deinem Verlauf. In den 12-Wochen-Plan und die Zielkurven fließen sie nicht ein. Dort zählen nur die vollständigen Trainings, damit die Werte vergleichbar bleiben.</p></div>
+  ${Object.entries(SINGLES).map(([k,X])=>{const o=singleOpts(k);return`<div class="card stack"><div><h3>${X.name}</h3><p class="small muted">${X.desc}</p></div>
+    ${X.opts.length?`<div class="grid2">${X.opts.map(([key,lab,ch])=>`<label class="field">${lab}<select data-s="${k}" data-k="${key}" id="s_${k}_${key}">${ch.map(([val,t])=>`<option value="${val}" ${String(val)===o[key]?"selected":""}>${t}</option>`).join("")}</select></label>`).join("")}</div>`:""}
+    <div class="row"><button class="btn primary" data-run="${k}">Starten</button>${k==="finger"?`<span class="small muted" id="ftInfo"></span>`:""}</div></div>`;}).join("")}`;
+  const ftInfo=()=>{const e=document.getElementById("ftInfo");if(!e)return;const o=singleOpts("finger");e.textContent="Gespeichertes Tempo: "+S().ftempo[o.level][o.pid]+" BPM ("+LEVELS[o.level].val+")";};ftInfo();
+  v.querySelectorAll("select[data-s]").forEach(sel=>sel.onchange=()=>{const k=sel.dataset.s;S().single[k]={...(S().single[k]||{}),[sel.dataset.k]:sel.value};save();ftInfo();});
+  v.querySelectorAll("[data-run]").forEach(b=>b.onclick=()=>runSingle(b.dataset.run));}
 function micError(e){const msg=e&&e.message==="nomedia"
   ?"Dieser Browser gibt hier kein Mikrofon frei. Öffne die Datei in Chrome, Edge oder Firefox (am Laptop/Tablet) oder über eine https-Adresse."
   :"Das Mikrofon wurde nicht freigegeben. Erlaube den Zugriff in der Adressleiste des Browsers und versuche es noch einmal.";
@@ -573,7 +662,9 @@ function feedback(s){const out=[],m=s.sum;
   if(m.stab!=null&&m.stab>12)out.push("Die Tonhöhe wackelt beim Halten (Ø "+m.stab+" Cent). Atme gleichmäßig aus, als würdest du einen Faden ziehen. Die Bauchstütze bleibt bis zum Ende aktiv.");
   if(m.onset!=null&&m.onset>350)out.push("Die Ansprache dauert lange ("+m.onset+" ms bis zum stabilen Ton). Spiel den Ton vorher im Kopf, dann setz mit weichem „doh“ an.");
   const prof=intonProfile([s]);prof.filter(p=>Math.abs(p.c)>=12).slice(0,3).forEach(p=>out.push(short(p.m)+" liegt "+(p.c>0?"zu hoch":"zu tief")+" ("+(p.c>0?"+":"")+p.c.toFixed(0)+" ct). "+fixAdvice(p.m,p.c)));
-  if(s.res.finger){const f=s.res.finger;out.push(f.next>f.bpm?"Fingerübung sauber: Nächstes Mal "+f.next+" BPM.":f.next<f.bpm?"Fingerübung noch unsicher: Nächstes Mal "+f.next+" BPM. Langsam und genau ist der schnellste Weg.":"Fingerübung: Bleib bei "+f.bpm+" BPM, bis es zweimal über 90 % sauber ist.");}
+  if(s.res.finger){const f=s.res.finger,lv=f.level||"mittel",nx=LVKEYS[LVKEYS.indexOf(lv)+1];
+    if(nx&&f.next>=112)out.push("Stufe "+LEVELS[lv].name+" sitzt bei "+f.next+" BPM. Du bist bereit für "+LEVELS[nx].name+" ("+LEVELS[nx].val+", startet bei 60 BPM). Umstellen kannst du das auf „Heute“.");
+    out.push(f.next>f.bpm?(f.attempts.length?"Fingerübung sauber: Nächstes Mal "+f.next+" BPM.":""):f.next<f.bpm?"Fingerübung noch unsicher: Nächstes Mal "+f.next+" BPM. Langsam und genau ist der schnellste Weg.":"Fingerübung: Bleib bei "+f.bpm+" BPM, bis es zweimal über 90 % sauber ist.");}
   if(!out.length)out.push("Gleichmäßige Sitzung ohne Auffälligkeiten. Genau so wächst ein Ton: still und regelmäßig.");
   return out;}
 function fixAdvice(m,c){const f=FING[m]||"";
@@ -595,14 +686,15 @@ function showResult(s){const el=document.getElementById("runner");el.hidden=fals
     ["Lippenbindungen sauber",chip(m.slur,band(m.slur,80,60)," %"),delta(m.slur,prevAvg("slur",id))],
     ["Höchster sauberer Ton",`<span class="chip">${m.highest!=null?short(m.highest):"–"}</span>`,""],
     ...(s.type==="test"?[["Tiefster sauberer Ton",`<span class="chip">${m.lowest!=null?short(m.lowest):"–"}</span>`,""],["Tempo-Leiter F-Dur (≥ 85 %)",chip(m.ladder,""," BPM"),""]]:[]),
-    ...(m.finger?[[PATTERNS[m.finger.p].name+" @ "+m.finger.bpm,chip(m.finger.acc,band(m.finger.acc,90,70)," %"),""]]:[]),
+    ...(m.finger?[[PATTERNS[m.finger.p].name+" · "+LEVELS[m.finger.lv].name+" @ "+m.finger.bpm,chip(m.finger.acc,band(m.finger.acc,90,70)," %"),""]]:[]),
     ["Leiser tiefer Ton (pp)",chip(m.ppPur,band(m.ppPur,65,45)),delta(m.ppPur,prevAvg("ppPur",id))],
     ...(m.dyn!=null?[["Dynamikumfang Schwelltöne",chip(m.dyn,band(m.dyn,20,12)," dB"),delta(m.dyn,prevAvg("dyn",id),false," dB")]]:[])];
   let rangeOffer="";if(m.highest!=null&&m.highest>S().high){const last2=DB.sessions.filter(x=>!x.demo).slice(-2);
     if(last2.length===2&&last2.every(x=>x.sum.highest!=null&&x.sum.highest>S().high))rangeOffer=`<div class="notice"><p>Du hast zweimal in Folge <b>${short(Math.min(...last2.map(x=>x.sum.highest)))}</b> sauber gehalten. Soll dein Übungsumfang bis dorthin wachsen?</p><div class="row" style="margin-top:8px"><button class="btn primary" id="growBtn">Tonumfang erweitern</button></div></div>`;}
   const planBox=planResultBox(s);
-  el.innerHTML=`<div class="rwrap"><div><div class="eyebrow">${s.role==="phaseEnd"?"Zwischenprüfung":s.type==="test"?"Standortbestimmung":"Training"} · ${fmtDate(s.date)} · ${Math.round(s.dur/60)} min</div><h2>Gut gemacht. Hier ist dein ehrlicher Stand.</h2></div>
-   <div class="card"><div class="reslist">${rows.map(r=>`<div class="resrow"><span>${r[0]}</span><span class="row" style="gap:8px">${r[2]}${r[1]}</span></div>`).join("")}</div>
+  const shown=s.type==="single"?rows.filter(r=>!/>–<\/span>/.test(r[1])):rows;
+  el.innerHTML=`<div class="rwrap"><div><div class="eyebrow">${s.type==="single"?"Einzelübung · "+s.name:s.role==="phaseEnd"?"Zwischenprüfung":s.type==="test"?"Standortbestimmung":"Training"} · ${fmtDate(s.date)} · ${Math.round(s.dur/60)} min</div><h2>Gut gemacht. Hier ist dein ehrlicher Stand.</h2></div>
+   <div class="card"><div class="reslist">${(shown.length?shown:[["Keine Messwerte","<span class=\"chip\">–</span>",""]]).map(r=>`<div class="resrow"><span>${r[0]}</span><span class="row" style="gap:8px">${r[2]}${r[1]}</span></div>`).join("")}</div>
    <p class="small muted" style="margin-top:10px">Klangreinheit 0–100: Verhältnis von Ton zu Rauschen. Vergleichbar nur bei gleichem Raum, Mikrofon und Abstand.</p></div>
    ${planBox}<div class="card stack"><h3>Was du mitnimmst</h3>${feedback(s).map(t=>`<p>${t}</p>`).join("")}</div>${rangeOffer}
    <div class="controls"><button class="btn primary big" id="doneBtn">Fertig</button></div></div>`;
@@ -629,12 +721,13 @@ function weekKey(d){const x=new Date(d);x.setHours(0,0,0,0);x.setDate(x.getDate(
 let TAB="heute";
 function render(){document.querySelectorAll("nav.tabs button").forEach(b=>b.setAttribute("aria-current",b.dataset.tab===TAB?"true":"false"));
   const v=document.getElementById("view");if(TAB!=="stimmgeraet")stopFreeTuner();
-  ({heute:viewToday,entwicklung:viewProgress,stimmgeraet:viewTuner,einstellungen:viewSettings})[TAB](v);}
+  ({heute:viewToday,uebungen:viewSingles,entwicklung:viewProgress,stimmgeraet:viewTuner,einstellungen:viewSettings})[TAB](v);}
 document.querySelectorAll("nav.tabs button").forEach(b=>b.onclick=()=>{TAB=b.dataset.tab;render();});
 
-function viewToday(v){const real=DB.sessions.filter(s=>!s.demo);const wk=weekKey(new Date());const thisW=real.filter(s=>weekKey(s.date)===wk).length;
+const counts=s=>s.type!=="single"||s.dur>=600;
+function viewToday(v){const real=DB.sessions.filter(s=>!s.demo);const wk=weekKey(new Date());const thisW=real.filter(s=>counts(s)&&weekKey(s.date)===wk).length;
   const idx=real.filter(s=>s.type==="training").length;const pid=ROT[idx%ROT.length];
-  const P=planOf(real,DB.plan);const cfg=sessionCfg("training",P);const lt=longToneList();
+  const P=planOf(real,DB.plan);const cfg=sessionCfg("training",P);const lt=longToneList();const bud=budgets(S().sessionMin*60000);
   const needTest=!P||P.due||P.done;
   let planCard;
   if(!P)planCard=`<div class="card stack"><div class="eyebrow">Dein Übungsplan</div><h2>12 Wochen, 3 Phasen, messbare Ziele</h2>
@@ -656,19 +749,25 @@ function viewToday(v){const real=DB.sessions.filter(s=>!s.demo);const wk=weekKey
   <div class="card stack">
     <div class="row" style="justify-content:space-between"><div><div class="eyebrow">Diese Woche</div><h2>${thisW>=3?"Wochenziel erreicht":"Training "+Math.min(thisW+1,3)+" von 3"}</h2></div>
       <div class="week">${[0,1,2].map(i=>`<span class="dot ${i<thisW?"done":""}">${i+1}</span>`).join("")}</div></div>
+    <div class="grid2">
+      <label class="field">Dauer der Einheit<select id="tDur">${[15,20,30,45].map(m=>`<option value="${m}" ${S().sessionMin===m?"selected":""}>${m} Minuten</option>`).join("")}</select></label>
+      <label class="field">Stufe Fingerübung<select id="tLv">${LVKEYS.map(l=>`<option value="${l}" ${S().fingerLevel===l?"selected":""}>${LEVELS[l].name}: ${LEVELS[l].val}</option>`).join("")}</select></label>
+    </div>
     <ol class="plan">
       <li><span class="t">1:30</span><div><b>Ankommen</b><br><span class="muted small">Atmung 4 ein / 8 aus, Stimmton ${short(inRange(46)?46:S().low)}</span></div></li>
-      <li><span class="t">3:30</span><div><b>Klangqualität: ${{steady:"lange Töne",swell:"Schwelltöne pp → f → pp",soft:"lange leise Töne (p)"}[cfg.tone.mode]}</b><br><span class="muted small">${lt.map(short).join(" · ")} · je ${cfg.tone.sec} s. Gemessen werden Reinheit, Stabilität und Ansprache${cfg.tone.mode==="swell"?" sowie der Dynamikumfang":""}.</span></div></li>
-      <li><span class="t">3:30</span><div><b>Tonhöhe &amp; Höhe: Lippenbindungen + Höhen-Test</b><br><span class="muted small">${slurList().map(s=>short(s[0])+"–"+short(s[1])).join(" · ")} in ${cfg.slur.beats===2?"Halben":"Vierteln"} bei ${cfg.slur.bpm} BPM, dann ab ${short(Math.max(50,S().low))} aufwärts, so weit es sauber geht</span></div></li>
-      <li><span class="t">2:00</span><div><b>Intonation: ${cfg.ref==="all"?"hören &amp; treffen":"aus dem Gedächtnis"}</b><br><span class="muted small">${cfg.ref==="all"?"Referenzton hören, nachspielen.":"Nur der erste Ton kommt als Referenz, die anderen spielst du nach innerem Hören."} Gemessen werden der erste Moment und der eingeschwungene Ton.</span></div></li>
-      <li><span class="t">3:00</span><div><b>Fingerfertigkeit: ${PATTERNS[pid].name}</b><br><span class="muted small">3 Versuche bei ${S().tempos[pid]} BPM (Achtel). Das Tempo passt sich automatisch an.</span></div></li>
-      <li><span class="t">1:00</span><div><b>Ausklang</b><br><span class="muted small">Leises ${short(S().low)}, ohne Rauschen</span></div></li>
+      <li><span class="t">${mmHalf(bud.long)}</span><div><b>Klangqualität: ${{steady:"lange Töne",swell:"Schwelltöne pp → f → pp",soft:"lange leise Töne (p)"}[cfg.tone.mode]}</b><br><span class="muted small">${lt.map(short).join(" · ")} · je ${cfg.tone.sec} s. Gemessen werden Reinheit, Stabilität und Ansprache${cfg.tone.mode==="swell"?" sowie der Dynamikumfang":""}.</span></div></li>
+      <li><span class="t">${mmHalf(bud.slurs+60000)}</span><div><b>Tonhöhe &amp; Höhe: Lippenbindungen + Höhen-Test</b><br><span class="muted small">${slurList().map(s=>short(s[0])+"–"+short(s[1])).join(" · ")} in ${cfg.slur.beats===2?"Halben":"Vierteln"} bei ${cfg.slur.bpm} BPM, dann ab ${short(Math.max(50,S().low))} aufwärts, so weit es sauber geht</span></div></li>
+      <li><span class="t">${mmHalf(bud.match)}</span><div><b>Intonation: ${cfg.ref==="all"?"hören &amp; treffen":"aus dem Gedächtnis"}</b><br><span class="muted small">${cfg.ref==="all"?"Referenzton hören, nachspielen.":"Nur der erste Ton kommt als Referenz, die anderen spielst du nach innerem Hören."} Gemessen werden der erste Moment und der eingeschwungene Ton.</span></div></li>
+      <li><span class="t">${mmHalf(bud.finger)}</span><div><b>Fingerfertigkeit: ${PATTERNS[pid].name}</b><br><span class="muted small">Stufe ${LEVELS[S().fingerLevel].name}: ${LEVELS[S().fingerLevel].val} bei ${S().ftempo[S().fingerLevel][pid]} BPM. Nach je 3 Versuchen passt sich das Tempo an: ab 90 % sauber +4 BPM, unter 70 % −4 BPM.</span></div></li>
+      <li><span class="t">0:15</span><div><b>Ausklang</b><br><span class="muted small">Leises ${short(S().low)}, ohne Rauschen</span></div></li>
     </ol>
     <div class="row"><button class="btn ${P&&!P.due?"primary big":""}" id="goBtn">${P?"Training starten":"Ohne Plan trainieren"}</button>
       ${!needTest?`<button class="btn ghost" id="testBtn2">Zusätzliche Standortbestimmung</button>`:""}</div>
-    <p class="small muted">Mikrofon etwa 1 m vor dem Schallstück, immer gleicher Platz. Kopfhörer sind ideal (Metronom/Referenzton stören die Messung dann nicht). Freihändig: Die App erkennt, wann du spielst, und geht automatisch weiter.</p>
+    <p class="small muted">Mikrofon etwa 1 m vor dem Schallstück, immer gleicher Platz. Kopfhörer sind ideal (Metronom/Referenzton stören die Messung dann nicht). Freihändig: Die App erkennt, wann du spielst, und geht automatisch weiter. Jeder Block läuft auf Zeit. Was im Block Platz hat, wird wiederholt, damit die Einheit mindestens ${S().sessionMin} Minuten dauert. Mit „Nächster Block“ springst du weiter.</p>
   </div>`;
   document.getElementById("goBtn").onclick=()=>runSession("training");
+  document.getElementById("tDur").onchange=e=>{S().sessionMin=+e.target.value;save();render();};
+  document.getElementById("tLv").onchange=e=>{S().fingerLevel=e.target.value;save();render();};
   const rb=document.getElementById("rebase");if(rb)rb.onclick=()=>runSession("test",true);
   [document.getElementById("testBtn"),document.getElementById("testBtn2")].forEach(b=>{if(b)b.onclick=()=>runSession("test");});}
 
@@ -711,8 +810,9 @@ function viewProgress(v){const all=DB.sessions;const demo=all.some(s=>s.demo);
   if(!all.length){v.innerHTML=`<div class="card stack"><h2>Noch keine Messungen</h2><p class="muted">Nach deiner ersten Sitzung erscheinen hier deine Kurven: Klangreinheit nach Lage, Stabilität, Intonation, höchster sauberer Ton und Fingertempo. Jede Sitzung ist ein Messpunkt.</p>
     <div class="row"><button class="btn primary" id="toToday">Zur ersten Sitzung</button><button class="btn ghost" id="demoBtn">Beispieldaten ansehen</button></div></div>`;
     document.getElementById("toToday").onclick=()=>{TAB="heute";render();};document.getElementById("demoBtn").onclick=()=>{loadDemo();render();};return;}
-  const ss=all;const d=s=>fmtDate(s.date).slice(0,5);const P=key=>ss.map(s=>({d:d(s),v:s.sum[key]}));
-  const real=demo?all:all.filter(s=>!s.demo);const wk={};real.forEach(s=>{const k=weekKey(s.date);wk[k]=(wk[k]||0)+1;});
+  const ss=all.filter(s=>s.type!=="single");if(!ss.length){v.innerHTML=`<div class="card stack"><h2>Noch keine Trainings</h2><p class="muted">Die Kurven entstehen aus vollständigen Trainings und Standortbestimmungen. Einzelübungen findest du in der Liste unten, sobald es Trainings gibt.</p></div>`;return;}
+  const d=s=>fmtDate(s.date).slice(0,5);const P=key=>ss.map(s=>({d:d(s),v:s.sum[key]}));
+  const real=(demo?all:all.filter(s=>!s.demo)).filter(counts);const wk={};real.forEach(s=>{const k=weekKey(s.date);wk[k]=(wk[k]||0)+1;});
   const weeksHit=Object.values(wk).filter(x=>x>=3).length;
   const last=ss[ss.length-1].sum,first=ss[0].sum;
   const tests=ss.filter(s=>s.type==="test");
@@ -739,7 +839,7 @@ function viewProgress(v){const all=DB.sessions;const demo=all.some(s=>s.demo);
   </div>
   <div class="grid2">
     <div class="card"><h3>Höchster sauberer Ton</h3><p class="small muted">aus dem Höhen-Test</p><div class="chart" id="cHi"></div></div>
-    <div class="card"><h3>Fingertempo</h3><p class="small muted">BPM (Achtel) je Übung</p>
+    <div class="card"><h3>Fingertempo</h3><p class="small muted">Töne pro Minute je Übung. So bleiben die Stufen vergleichbar: 60 BPM in Achteln = 120 Töne/min.</p>
       <div class="legend">${ROT.map((p,i)=>`<span><i style="background:var(--s${i+1})"></i>${PATTERNS[p].name}</span>`).join("")}</div><div class="chart" id="cFing"></div></div>
   </div>
   <div class="card"><h3>Dein Intonationsprofil</h3><p class="small muted">Ø Abweichung je Ton aus den letzten 5 Sitzungen. Orange = zu hoch, blau = zu tief. Das grüne Band ist ±5 Cent.</p><div class="chart" id="cProf"></div><div class="stack small" id="profTips" style="margin-top:8px"></div></div>
@@ -754,9 +854,10 @@ function viewProgress(v){const all=DB.sessions;const demo=all.some(s=>s.demo);
   lineChart(document.getElementById("cInt"),{series:[{name:"Abweichung",color:"var(--s1)",pts:P("inton")}],yMin:0,yMax:Math.ceil(mx("inton")/5)*5,unit:" ct",refs:[{v:tg("inton"),color:"var(--s1)",label:"Ziel"}]});
   const his=ss.map(s=>s.sum.highest).filter(x=>x!=null);const hMin=Math.min(48,...his)-1,hMax=Math.max(S().high+2,...his)+1;
   lineChart(document.getElementById("cHi"),{series:[{name:"höchster Ton",color:"var(--s3)",pts:P("highest"),fmt:short}],yMin:hMin,yMax:hMax,step:true,yFmt:x=>short(Math.round(x))});
-  const fp=pid=>ss.map(s=>({d:d(s),v:s.sum.finger&&s.sum.finger.p===pid?s.sum.finger.bpm:null}));
-  const fb=ss.flatMap(s=>s.sum.finger?[s.sum.finger.bpm]:[]);
-  lineChart(document.getElementById("cFing"),{series:ROT.map((p,i)=>({name:PATTERNS[p].name,short:["F-Dur","Terzen","Chrom."][i],color:`var(--s${i+1})`,pts:fp(p)})),yMin:Math.max(0,Math.min(40,...fb)-10),yMax:Math.max(100,...fb)+10,unit:" BPM",connect:true});
+  const npm=f=>f.bpm*LEVELS[f.lv||"mittel"].sub;
+  const fp=pid=>ss.map(s=>({d:d(s),v:s.sum.finger&&s.sum.finger.p===pid?npm(s.sum.finger):null}));
+  const fb=ss.flatMap(s=>s.sum.finger?[npm(s.sum.finger)]:[]);
+  lineChart(document.getElementById("cFing"),{series:ROT.map((p,i)=>({name:PATTERNS[p].name,short:["F-Dur","Terzen","Chrom."][i],color:`var(--s${i+1})`,pts:fp(p)})),yMin:Math.max(0,Math.min(60,...fb)-10),yMax:Math.max(150,...fb)+10,unit:" Töne/min",connect:true});
   const prof=intonProfile(ss.slice(-5));if(prof.length){barProfile(document.getElementById("cProf"),prof);
     document.getElementById("profTips").innerHTML=prof.filter(p=>Math.abs(p.c)>=10).map(p=>`<p><b>${short(p.m)}</b> ${p.c>0?"+":""}${p.c.toFixed(0)} ct: ${fixAdvice(p.m,p.c)}</p>`).join("")||"<p class='muted'>Kein Ton weicht im Schnitt mehr als 10 Cent ab.</p>";}
   if(tests.length){const t0=tests[0].sum,t1=tests[tests.length-1].sum;const rows=[["Klang tief","purLow"],["Klang Mitte","purMid"],["Klang hoch","purHigh"],["Stabilität (ct)","stab",1],["Ansprache (ms)","onset",1],["Intonation (ct)","inton",1],["Treffsicherheit (ct)","hit",1],["Bindungen (%)","slur"],["pp-Ton","ppPur"],["Tempo-Leiter (BPM)","ladder"]];
@@ -765,8 +866,9 @@ function viewProgress(v){const all=DB.sessions;const demo=all.some(s=>s.demo);
       return`<tr><td>${n}</td><td class="n">${a??"–"}</td><td class="n">${b??"–"}</td><td class="n" style="color:${dd==null||Math.abs(dd)<.5?"var(--ink-2)":good?"var(--good)":"var(--bad)"}">${dd==null?"–":(dd>0?"+":"")+(+dd.toFixed(1))}</td></tr>`;}).join("")}
     <tr><td>Höchster Ton</td><td class="n">${t0.highest!=null?short(t0.highest):"–"}</td><td class="n">${t1.highest!=null?short(t1.highest):"–"}</td><td></td></tr>
     <tr><td>Tiefster Ton</td><td class="n">${t0.lowest!=null?short(t0.lowest):"–"}</td><td class="n">${t1.lowest!=null?short(t1.lowest):"–"}</td><td></td></tr></tbody></table>`;}
+  const listS=all;
   document.getElementById("sessTable").innerHTML=`<table><thead><tr><th>Datum</th><th>Art</th><th class="n">tief</th><th class="n">hoch</th><th class="n">Stab.</th><th class="n">Inton.</th><th class="n">Höchst</th><th class="n">Finger</th><th></th></tr></thead><tbody>
-   ${[...ss].reverse().slice(0,15).map(s=>`<tr><td>${fmtDate(s.date)}</td><td>${s.role==="phaseEnd"?"Prüfung":s.type==="test"?"Test":"Training"}${s.demo?" (Bsp.)":""}</td><td class="n">${s.sum.purLow??"–"}</td><td class="n">${s.sum.purHigh??"–"}</td><td class="n">${s.sum.stab??"–"}</td><td class="n">${s.sum.inton??"–"}</td><td class="n">${s.sum.highest!=null?short(s.sum.highest):"–"}</td><td class="n">${s.sum.finger?s.sum.finger.bpm+"/"+s.sum.finger.acc+"%":s.sum.ladder?s.sum.ladder+" max":"–"}</td>
+   ${[...listS].reverse().slice(0,20).map(s=>`<tr><td>${fmtDate(s.date)}</td><td>${s.type==="single"?s.name:s.role==="phaseEnd"?"Prüfung":s.type==="test"?"Test":"Training"}${s.demo?" (Bsp.)":""}</td><td class="n">${s.sum.purLow??"–"}</td><td class="n">${s.sum.purHigh??"–"}</td><td class="n">${s.sum.stab??"–"}</td><td class="n">${s.sum.inton??"–"}</td><td class="n">${s.sum.highest!=null?short(s.sum.highest):"–"}</td><td class="n">${s.sum.finger?LEVELS[s.sum.finger.lv||"mittel"].name[0]+" "+s.sum.finger.bpm+"/"+s.sum.finger.acc+"%":s.sum.ladder?s.sum.ladder+" max":"–"}</td>
    <td><button class="btn ghost small" data-open="${s.id}">Details</button></td></tr>`).join("")}</tbody></table>`;
   v.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>showResult(DB.sessions.find(s=>s.id==b.dataset.open)));}
 
@@ -809,7 +911,9 @@ function viewSettings(v){const s=S();const opts=(sel,from,to)=>Array.from({lengt
   <div class="card stack"><h2>Mikrofon</h2>
    <div class="row"><label class="field">Rauschschwelle (dBFS)<input type="number" id="sGate" min="-80" max="-20" value="${s.gateDb}"></label>
    <button class="btn" id="sCal">Raumgeräusch messen (3 s still sein)</button><span class="small muted" id="sCalOut"></span></div></div>
-  <div class="card stack"><h2>Fingertempo</h2><div class="grid2">${ROT.map(p=>`<label class="field">${PATTERNS[p].name} (BPM)<input type="number" data-tempo="${p}" min="30" max="200" value="${s.tempos[p]}"></label>`).join("")}</div></div>
+  <div class="card stack"><h2>Fingertempo (BPM)</h2><p class="small muted">Gespeicherte Tempi je Stufe. Sie passen sich beim Üben automatisch an, hier kannst du sie von Hand setzen.</p>
+   <div class="tablewrap"><table><thead><tr><th>Übung</th>${LVKEYS.map(l=>`<th>${LEVELS[l].name}<br><span class="small muted">${LEVELS[l].val}</span></th>`).join("")}</tr></thead><tbody>
+   ${ROT.map(p=>`<tr><td>${PATTERNS[p].name}</td>${LVKEYS.map(l=>`<td><input type="number" id="ft_${l}_${p}" data-lv="${l}" data-tempo="${p}" min="30" max="200" value="${s.ftempo[l][p]}" style="width:5.5em"></td>`).join("")}</tr>`).join("")}</tbody></table></div></div>
   <div class="card stack"><h2>Daten</h2><p class="small muted">Deine Messungen liegen nur in diesem Browser auf diesem Gerät. Sichere sie ab und zu als Datei.</p>
    <div class="row"><button class="btn" id="sExp">Sicherung herunterladen</button><label class="btn" style="display:inline-block">Sicherung laden<input type="file" id="sImp" accept="application/json" hidden></label>
    <button class="btn ghost danger" id="sDel">Alle Daten löschen</button></div></div>`;
@@ -817,11 +921,11 @@ function viewSettings(v){const s=S();const opts=(sel,from,to)=>Array.from({lengt
   const bind=(id,fn)=>$(id).onchange=e=>{fn(e.target.value);if(S().low>=S().high)S().high=S().low+5;save();};
   bind("sNot",x=>s.notation=x);bind("sA4",x=>{s.a4=clamp(+x||442,430,450);s.a4set=true;});bind("sLow",x=>s.low=+x);bind("sHigh",x=>s.high=+x);
   bind("sTone",x=>s.toneSec=clamp(+x||8,4,15));bind("sMet",x=>s.metroSound=x==="1");bind("sGate",x=>s.gateDb=clamp(+x||-50,-80,-20));
-  v.querySelectorAll("[data-tempo]").forEach(i=>i.onchange=()=>{s.tempos[i.dataset.tempo]=clamp(+i.value||60,30,200);save();});
+  v.querySelectorAll("[data-tempo]").forEach(i=>i.onchange=()=>{s.ftempo[i.dataset.lv][i.dataset.tempo]=clamp(+i.value||60,30,200);save();});
   $("sCal").onclick=async()=>{try{await audioStart();}catch(e){return micError(e);}const old=s.gateDb;s.gateDb=-120;const a=[];const off=on(f=>a.push(f.db));$("sCalOut").textContent="messe …";
     await new Promise(r=>setTimeout(r,3000));off();const amb=median(a);s.gateDb=Math.round(clamp(amb+10,-75,-25));save();$("sGate").value=s.gateDb;$("sCalOut").textContent="Raum: "+Math.round(amb)+" dB → Schwelle "+s.gateDb+" dB";if(isNaN(amb))s.gateDb=old;};
   $("sExp").onclick=()=>{const b=new Blob([JSON.stringify(DB,null,1)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="klangwerkstatt-"+new Date().toISOString().slice(0,10)+".json";a.click();};
-  $("sImp").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{const d=JSON.parse(t);if(!Array.isArray(d.sessions))throw 0;DB={settings:{...structuredClone(DEFAULTS),...d.settings},sessions:d.sessions,plan:d.plan||null,demoPlan:null};save();toast("Sicherung geladen: "+d.sessions.length+" Sitzungen.");render();}catch(x){toast("Die Datei ist keine gültige Klangwerkstatt-Sicherung.");}});};
+  $("sImp").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{const d=JSON.parse(t);if(!Array.isArray(d.sessions))throw 0;DB={settings:mergeSettings(d.settings),sessions:d.sessions,plan:d.plan||null,demoPlan:null};save();toast("Sicherung geladen: "+d.sessions.length+" Sitzungen.");render();}catch(x){toast("Die Datei ist keine gültige Klangwerkstatt-Sicherung.");}});};
   let armed=false;$("sDel").onclick=e=>{if(!armed){armed=true;e.target.textContent="Wirklich alles löschen?";setTimeout(()=>{armed=false;e.target.textContent="Alle Daten löschen";},3500);return;}DB={settings:structuredClone(DEFAULTS),sessions:[],plan:null,demoPlan:null};save();toast("Alle Daten gelöscht.");render();};}
 
 /* ---------- Beispieldaten (nur Ansicht) ---------- */
@@ -829,7 +933,7 @@ function loadDemo(){const base=Date.now()-15*7*864e5;let seed=7;const rnd=()=>{s
   for(let i=0;i<36;i++){const day=base+Math.floor(i/3)*7*864e5+(i%3)*2*864e5;const p=i/35;const type=i%12===0?"test":"training";
     const lt=[46,45,44,43,42,41,48,50,51,52,53].map(m=>({m,purity:Math.round(clamp((m<=46?42:58)+p*(m<=46?30:18)+(rnd()-.5)*12-(m>=52?8*(1-p):0),0,100)),sd:+(14-p*7+(rnd()-.5)*3).toFixed(1),cents:+((m===50?14-p*8:m===41?-11+p*6:0)+(rnd()-.5)*10).toFixed(1),onset:Math.round(420-p*200+(rnd()-.5)*80)}));
     const res={longtones:lt,match:[41,46,50,53].map(m=>({m,cents:+((rnd()-.5)*16).toFixed(1),first:+((rnd()-.5)*40*(1-p*.5)).toFixed(1)})),highest:53+Math.floor(p*3.2+(rnd()-.3)),slurs:[{clean:Math.round(55+p*30+(rnd()-.5)*10)}]};
-    const pid=ROT[i%3];res.finger=type==="training"?{pattern:pid,bpm:[60,56,56][i%3]+Math.floor(i/3)*4,attempts:[{acc:Math.round(78+rnd()*20)}]}:null;
+    const pid=ROT[i%3];res.finger=type==="training"?{pattern:pid,level:"mittel",bpm:[60,56,56][i%3]+Math.floor(i/3)*4,attempts:[{acc:Math.round(78+rnd()*20)}]}:null;
     if(type==="test"){res.lowest=41-Math.floor(p*3);res.ladder={best:72+Math.floor(p*3)*12};res.pp={purity:Math.round(40+p*30),missed:false};}
     DB.sessions.push({id:day,date:new Date(day).toISOString(),type,dur:900,demo:true,res,sum:summarize(res)});}
   DB.sessions.sort((a,b)=>a.id-b.id);
