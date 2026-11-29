@@ -37,7 +37,11 @@ Regelmäßigkeit pro Kalenderwoche. Phase bei Bedarf um 2 Wochen verlängerbar.
 ## Noten & Passagen-Trainer
 - Reiter **Noten**: PDF oder Foto hinzufügen, schwierige Stellen mit einem Rahmen markieren,
   Töne einspielen oder eintippen (z. B. `F G A B c d es f`), Zieltempo festlegen.
-- Übungsprogramm je Passage: Lesen & greifen → langsam → Häppchen von hinten → Tempo-Treppe bis Zieltempo.
+- **Rhythmus**: Jeder Ton hat seinen Notenwert (inkl. Pausen). Eingabe per Tippen (`F4 G8 A8 B4. c16 r8`),
+  Einspielen mit Metronom (Raster 16tel/Achtel/Triolen), Antippen-Editor oder MusicXML-Import (Taktbereich).
+  Geprüft wird der Einsatz jedes Tons gegen das Metronom; gleichbleibende Verzögerung (z. B. Bluetooth) wird herausgerechnet.
+- Übungsprogramm je Passage: Lesen & greifen → Rhythmus auf einem Ton → langsam → Häppchen von hinten →
+  Tempo-Treppe (hoch erst bei ≥ 90 % Töne und ≥ 80 % Rhythmus).
   Im Training kann der Fingerblock die fällige Passage üben.
 - **Datenschutz/Urheberrecht:** Noten liegen nur im Browser-Speicher (IndexedDB) des Geräts. Die App darf
   per Content-Security-Policy keine Daten senden. `.gitignore` hält Notendateien aus dem Repository fern.
