@@ -157,10 +157,10 @@ td.n,th.n{text-align:right;font-family:var(--font-mono);font-variant-numeric:tab
 "use strict";
 /* ================= Storage ================= */
 const KEY="klangwerkstatt.v1";
-const DEFAULTS={a4:440,notation:"concert",low:41,high:53,toneSec:8,metroSound:true,gateDb:-50,
+const DEFAULTS={a4:442,notation:"concert",low:41,high:53,toneSec:8,metroSound:true,gateDb:-50,
   tempos:{fdur:60,terz:56,chrom:56},theme:"auto"};
 let DB={settings:structuredClone(DEFAULTS),sessions:[]};
-function load(){try{const r=localStorage.getItem(KEY);if(r){const d=JSON.parse(r);DB={settings:{...structuredClone(DEFAULTS),...d.settings,tempos:{...DEFAULTS.tempos,...(d.settings||{}).tempos}},sessions:d.sessions||[]};}}catch(e){}}
+function load(){try{const r=localStorage.getItem(KEY);if(r){const d=JSON.parse(r);DB={settings:{...structuredClone(DEFAULTS),...d.settings,tempos:{...DEFAULTS.tempos,...(d.settings||{}).tempos}},sessions:d.sessions||[]};if(!DB.settings.a4set){DB.settings.a4=442;DB.settings.a4set=true;}}}catch(e){}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(DB));}catch(e){}}
 load();
 const S=()=>DB.settings;
@@ -683,7 +683,7 @@ function viewSettings(v){const s=S();const opts=(sel,from,to)=>Array.from({lengt
   v.innerHTML=`<div class="card stack"><h2>Instrument &amp; Umfang</h2>
    <div class="grid2">
     <label class="field">Notenanzeige<select id="sNot"><option value="concert" ${s.notation==="concert"?"selected":""}>Klingend (Bassschlüssel, C)</option><option value="bb" ${s.notation==="bb"?"selected":""}>B♭-Violinschlüssel (transponiert)</option></select></label>
-    <label class="field">Stimmton a¹<input type="number" id="sA4" min="430" max="450" step="1" value="${s.a4}"></label>
+    <label class="field">Stimmton a¹ in Hz (Standard 442)<input type="number" id="sA4" min="430" max="450" step="1" value="${s.a4}"></label>
     <label class="field">Tiefster Übungston (klingend)<select id="sLow">${opts(s.low,34,48)}</select></label>
     <label class="field">Höchster Übungston (klingend)<select id="sHigh">${opts(s.high,50,67)}</select></label>
     <label class="field">Dauer lange Töne (Sekunden)<input type="number" id="sTone" min="4" max="15" value="${s.toneSec}"></label>
@@ -699,7 +699,7 @@ function viewSettings(v){const s=S();const opts=(sel,from,to)=>Array.from({lengt
    <button class="btn ghost danger" id="sDel">Alle Daten löschen</button></div></div>`;
   const $=id=>document.getElementById(id);
   const bind=(id,fn)=>$(id).onchange=e=>{fn(e.target.value);if(S().low>=S().high)S().high=S().low+5;save();};
-  bind("sNot",x=>s.notation=x);bind("sA4",x=>s.a4=clamp(+x||440,430,450));bind("sLow",x=>s.low=+x);bind("sHigh",x=>s.high=+x);
+  bind("sNot",x=>s.notation=x);bind("sA4",x=>{s.a4=clamp(+x||442,430,450);s.a4set=true;});bind("sLow",x=>s.low=+x);bind("sHigh",x=>s.high=+x);
   bind("sTone",x=>s.toneSec=clamp(+x||8,4,15));bind("sMet",x=>s.metroSound=x==="1");bind("sGate",x=>s.gateDb=clamp(+x||-50,-80,-20));
   v.querySelectorAll("[data-tempo]").forEach(i=>i.onchange=()=>{s.tempos[i.dataset.tempo]=clamp(+i.value||60,30,200);save();});
   $("sCal").onclick=async()=>{try{await audioStart();}catch(e){return micError(e);}const old=s.gateDb;s.gateDb=-120;const a=[];const off=on(f=>a.push(f.db));$("sCalOut").textContent="messe …";
