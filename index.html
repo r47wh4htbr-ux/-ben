@@ -164,8 +164,8 @@ td.n,th.n{text-align:right;font-family:var(--font-mono);font-variant-numeric:tab
 const KEY="klangwerkstatt.v1";
 const DEFAULTS={a4:442,notation:"concert",low:41,high:53,toneSec:8,metroSound:true,gateDb:-50,
   tempos:{fdur:60,terz:56,chrom:56},theme:"auto"};
-let DB={settings:structuredClone(DEFAULTS),sessions:[]};
-function load(){try{const r=localStorage.getItem(KEY);if(r){const d=JSON.parse(r);DB={settings:{...structuredClone(DEFAULTS),...d.settings,tempos:{...DEFAULTS.tempos,...(d.settings||{}).tempos}},sessions:d.sessions||[]};if(!DB.settings.a4set){DB.settings.a4=442;DB.settings.a4set=true;}}}catch(e){}}
+let DB={settings:structuredClone(DEFAULTS),sessions:[],plan:null,demoPlan:null};
+function load(){try{const r=localStorage.getItem(KEY);if(r){const d=JSON.parse(r);DB={settings:{...structuredClone(DEFAULTS),...d.settings,tempos:{...DEFAULTS.tempos,...(d.settings||{}).tempos}},sessions:d.sessions||[],plan:d.plan||null,demoPlan:d.demoPlan||null};if(!DB.settings.a4set){DB.settings.a4=442;DB.settings.a4set=true;}}}catch(e){}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(DB));}catch(e){}}
 load();
 const S=()=>DB.settings;
@@ -337,7 +337,8 @@ function analyzeHold(frames,m,onsetT){
   const hn=steady.map(f=>hnrOf(f.c));
   return{m,dur:+((end-onsetT)/1000).toFixed(1),onset:Math.round(st-onsetT),cents:+median(cents).toFixed(1),
     first:+median(first).toFixed(1),sd:+sd(cents).toFixed(1),hnr:+mean(hn).toFixed(1),purity:Math.round(purityOf(mean(hn))),
-    volSd:+sd(steady.map(f=>f.db)).toFixed(1),db:Math.round(mean(steady.map(f=>f.db)))};}
+    volSd:+sd(steady.map(f=>f.db)).toFixed(1),db:Math.round(mean(steady.map(f=>f.db))),dyn:dynOf(steady)};}
+function dynOf(fr){const d=fr.map(f=>f.db).sort((a,b)=>a-b);if(d.length<10)return null;return Math.round(d[Math.floor(d.length*.9)]-d[Math.floor(d.length*.1)]);}
 
 async function holdTone(m,sec,{wait=12000}={}){
   Ctl.skip=false;const rec=[];const off=on(f=>rec.push(f));ring(0);
@@ -392,6 +393,9 @@ const TIPS={
   climb:"Höhen-Test: jeden Ton 3 Sekunden ruhig halten. Wenn ein Ton nicht sauber kommt, endet der Test. Das ist ehrliche Information, kein Versagen.",
   match:"Erst hören, Ton innerlich singen, dann spielen. Das Ohr führt die Lippe. Danach erst den Zeiger ansehen.",
   finger:"Ventile ganz durchdrücken und schnell loslassen, Finger bleiben auf den Kappen. Zunge und Finger gleichzeitig. Gleichmäßigkeit ist wichtiger als Tempo.",
+  swell:"Schwellton: pp → f → pp über die ganze Dauer. Die Tonhöhe bleibt stehen, der Klang bleibt rund, auch ganz leise.",
+  soft:"Lang und leise (p). Kleine Luftmenge bei voller Spannung, kein Rauschen. Ruhig ausatmen wie ein langer Faden.",
+  memory:"Aus dem Gedächtnis: Hör den Ton innerlich, sing ihn im Kopf, dann spiel ihn. Erst danach auf den Zeiger schauen.",
   pp:"Zum Schluss: leiser, tiefer Ton. Leise heißt nicht weniger Stütze, sondern kleinere Luftmenge bei gleicher Spannung. Ziel: ohne Rauschen."
 };
 async function stepBreath(){block("1 · Ankommen","Atmung");R.Tuner.hidden=true;setNote(null,TIPS.breath);R.Breath.hidden=false;
@@ -400,9 +404,10 @@ async function stepBreath(){block("1 · Ankommen","Atmung");R.Tuner.hidden=true;
   Ctl.skip=false;R.Breath.hidden=true;R.Tuner.hidden=false;}
 async function stepTune(res){block("1 · Ankommen","Stimmton");const m=inRange(46)?46:S().low;setNote(m,TIPS.tune);
   res.tuning=await holdTone(m,6);await sleep(800);Ctl.skip=false;}
-async function stepLong(res,sec){const list=longToneList();res.longtones=[];
-  for(let i=0;i<list.length;i++){const m=list[i];block("2 · Klangqualität","Lange Töne "+(i+1)+" / "+list.length);
-    setNote(m,m<=46?TIPS.low:m>=50?TIPS.high:TIPS.low);const r=await holdTone(m,sec);if(r)res.longtones.push(r);
+async function stepLong(res,sec,mode="steady"){const list=longToneList();res.longtones=[];res.mode=mode;
+  const nm={steady:"Lange Töne",swell:"Schwelltöne",soft:"Lange leise Töne"}[mode];
+  for(let i=0;i<list.length;i++){const m=list[i];block("2 · Klangqualität",nm+" "+(i+1)+" / "+list.length);
+    setNote(m,mode==="steady"?(m>=50?TIPS.high:TIPS.low):TIPS[mode]);const r=await holdTone(m,sec);if(r)res.longtones.push(r);
     prog(.1+.28*(i+1)/list.length);phase("Atmen");if(await sleep(3500)==="skip")Ctl.skip=false;}}
 function analyzeSlur(rec,lo,hi,spb){if(!rec)return null;const fr=rec.frames.filter(voiced);if(fr.length<10)return{lo,hi,clean:0,hiRuns:0,hiPurity:0,loPurity:0};
   let L=[],H=[],O=0;for(const f of fr){if(Math.abs(f.midi-lo)<.5)L.push(f);else if(Math.abs(f.midi-hi)<.5)H.push(f);else O++;}
@@ -410,13 +415,14 @@ function analyzeSlur(rec,lo,hi,spb){if(!rec)return null;const fr=rec.frames.filt
     if(cur&&cur.k===k)cur.e=f.at;else{cur={k,s:f.at,e:f.at};runs.push(cur);}}
   const hiRuns=runs.filter(r=>r.k==="H"&&r.e-r.s>=Math.min(.4,spb*.8)).length;
   return{lo,hi,clean:Math.round((L.length+H.length)/fr.length*100),hiRuns,hiPurity:Math.round(purityOf(mean(H.map(f=>hnrOf(f.c))))||0),loPurity:Math.round(purityOf(mean(L.map(f=>hnrOf(f.c))))||0)};}
-async function stepSlurs(res){const list=slurList();res.slurs=[];
+async function stepSlurs(res,{bpm=60,beats=2}={}){const list=slurList();res.slurs=[];const nN=Math.round(12/beats);
   for(let i=0;i<list.length;i++){const[lo,hi,fg]=list[i];block("3 · Tonhöhe & Höhe","Lippenbindung "+(i+1)+" / "+list.length);
     setNote(lo,TIPS.slur);R.Sub.textContent=short(lo)+" ↔ "+short(hi)+" · gleicher Griff";
-    R.Seq.innerHTML=[lo,hi,lo,hi,lo,hi].map(m=>`<span>${short(m)}</span>`).join("");const cells=[...R.Seq.children];
-    const rec=await metroRecord(60,4,12,(b)=>{const k=Math.floor(b/2);cells.forEach((c,j)=>c.classList.toggle("now",j===k));
+    R.Seq.innerHTML=Array.from({length:nN},(_,j)=>j%2?hi:lo).map(m=>`<span>${short(m)}</span>`).join("");const cells=[...R.Seq.children];
+    R.Sub.textContent+=" · "+bpm+" BPM";
+    const rec=await metroRecord(bpm,4,12,(b)=>{const k=Math.floor(b/beats);cells.forEach((c,j)=>c.classList.toggle("now",j===k));
       const m=k%2?hi:lo;if(R.target!==m){R.target=m;R.Note.textContent=label(m).main;}phase(k%2?"oben":"unten");});
-    const a=analyzeSlur(rec,lo,hi,1);if(a)res.slurs.push(a);prog(.38+.17*(i+1)/list.length);
+    const a=analyzeSlur(rec,lo,hi,beats*60/bpm);if(a)res.slurs.push(a);prog(.38+.17*(i+1)/list.length);
     phase("Atmen");if(await sleep(2500)==="skip")Ctl.skip=false;}}
 async function stepClimb(res,dir){const up=dir>0;const start=up?Math.max(50,S().low):Math.min(41,S().low);const lim=up?Math.min(S().high+5,67):Math.max(S().low-6,34);
   let best=null;const tried=[];
@@ -426,10 +432,12 @@ async function stepClimb(res,dir){const up=dir>0;const start=up?Math.max(50,S().
     if(ok)best=m;else{phase("Hier ist heute die Grenze.");await sleep(1500);Ctl.skip=false;break;}
     phase("Gut. Atmen …");if(await sleep(2500)==="skip")Ctl.skip=false;}
   if(up){res.highest=best;res.climbUp=tried;}else{res.lowest=best;res.climbDown=tried;}}
-async function stepMatch(res){const pool=[S().low,46,50,S().high,48,45,52,43].filter(inRange);const list=[...new Set(pool)].slice(0,8);res.match=[];
+async function stepMatch(res,ref="all"){const pool=[S().low,46,50,S().high,48,45,52,43].filter(inRange);const list=[...new Set(pool)].slice(0,8);res.match=[];
   for(let i=0;i<list.length;i++){const m=list[i];block("4 · Intonation","Hören & Treffen "+(i+1)+" / "+list.length);
-    setNote(m,TIPS.match);phase("Zuhören …");refTone(m,1.6);if(await sleep(2300)==="skip"){Ctl.skip=false;continue;}
-    const r=await holdTone(m,2.5,{wait:6000});if(r)res.match.push(r);prog(.62+.13*(i+1)/list.length);
+    const withRef=ref==="all"||i===0;
+    if(withRef){setNote(m,TIPS.match);phase("Zuhören …");refTone(m,1.6);if(await sleep(2300)==="skip"){Ctl.skip=false;continue;}}
+    else{setNote(m,TIPS.memory);phase("Aus dem Gedächtnis");if(await sleep(1500)==="skip"){Ctl.skip=false;continue;}}
+    const r=await holdTone(m,2.5,{wait:6000});if(r){r.ref=withRef;res.match.push(r);}prog(.62+.13*(i+1)/list.length);
     if(await sleep(1200)==="skip")Ctl.skip=false;}}
 async function fingerAttempt(seq,bpm,title){block("5 · Fingerfertigkeit",title);setNote(null,TIPS.finger);R.freeNote=true;R.Sub.textContent=bpm+" BPM · Achtel";
   R.Seq.innerHTML=seq.map(m=>`<span>${short(m)}</span>`).join("");const cells=[...R.Seq.children];
@@ -453,7 +461,7 @@ async function stepFinger(res,idx){const pid=ROT[idx%ROT.length],P=PATTERNS[pid]
 async function stepLadder(res){const seq=PATTERNS.fdur.make();const steps=[60,72,84,96,108,120,132,144];let best=null;const tries=[];
   for(const b of steps){const a=await fingerAttempt(seq,b,"Tempo-Leiter · F-Dur");if(!a)break;tries.push(a);if(a.acc>=85)best=b;else break;}
   res.ladder={best,tries};}
-async function stepPP(res){block("6 · Ausklang","Leiser tiefer Ton");const m=S().low;setNote(m,TIPS.pp);res.pp=await holdTone(m,S().toneSec);Ctl.skip=false;prog(1);}
+async function stepPP(res){block("6 · Ausklang","Leiser tiefer Ton");const m=S().low;setNote(m,TIPS.pp);res.pp=await holdTone(m,8);Ctl.skip=false;prog(1);}
 
 /* ================= Sitzung ================= */
 function summarize(r){
@@ -468,23 +476,86 @@ function summarize(r){
     slur:(r.slurs||[]).length?Math.round(mean(r.slurs.map(s=>s.clean))):null,
     ppPur:r.pp&&!r.pp.missed?r.pp.purity:null,
     finger:r.finger?{p:r.finger.pattern,bpm:r.finger.bpm,acc:Math.round(mean(r.finger.attempts.map(a=>a.acc)))||0}:null,
-    ladder:r.ladder?r.ladder.best:null};}
-async function runSession(type){
+    ladder:r.ladder?r.ladder.best:null,
+    dyn:r.mode==="swell"&&lt.some(x=>x.dyn!=null)?Math.round(mean(lt.filter(x=>x.dyn!=null).map(x=>x.dyn))):null};}
+/* ================= 12-Wochen-Plan ================= */
+const PHASES=[
+ {name:"Fundament",weeks:"1–4",focus:"Rauschfreier, ruhiger Ton, besonders in der Tiefe",
+  tone:{sec:8,mode:"steady"},slur:{bpm:60,beats:2},ref:"all",
+  plan:"Lange Töne 8 s im mf · Bindungen in Halben bei 60 BPM · Hören & Treffen mit Referenzton",
+  daily:["Heute im Fokus: die Tiefe. Bei B bis F jeden Ton erst rund im mf, Kiefer locker, Vokal „oh“.",
+         "Heute im Fokus: Lippenbindungen. Der obere Ton soll genauso rund klingen wie der untere.",
+         "Heute im Fokus: ruhige Luft. Jeder lange Ton gleich laut vom Anfang bis zum Ende."]},
+ {name:"Aufbau",weeks:"5–8",focus:"Dynamik und Höhe, der Klang bleibt rein, auch leise und oben",
+  tone:{sec:10,mode:"swell"},slur:{bpm:60,beats:1},ref:"all",
+  plan:"Schwelltöne 10 s (pp → f → pp) · Bindungen in Vierteln bei 60 BPM · Hören & Treffen mit Referenzton",
+  daily:["Heute im Fokus: Schwelltöne. pp → f → pp, die Tonhöhe bleibt dabei stehen.",
+         "Heute im Fokus: die Höhe ab d. Schnelle Luft, kein Pressen, lieber einen Halbton zurück.",
+         "Heute im Fokus: leise Töne ohne Rauschen. Weniger Luft, gleiche Spannung."]},
+ {name:"Festigen",weeks:"9–12",focus:"Höhe, Beweglichkeit und inneres Hören",
+  tone:{sec:12,mode:"soft"},slur:{bpm:76,beats:1},ref:"first",
+  plan:"Lange leise Töne 12 s im p · Bindungen in Vierteln bei 76 BPM · Töne aus dem Gedächtnis treffen",
+  daily:["Heute im Fokus: inneres Hören. Nur der erste Ton kommt als Vorgabe, den Rest hörst du innerlich.",
+         "Heute im Fokus: lange, leise Töne. 12 Sekunden p, rein und ruhig.",
+         "Heute im Fokus: schnelle Bindungen. Lockere Lippe, der Vokal führt."]}];
+const TESTCFG={tone:{sec:6,mode:"steady"},slur:{bpm:60,beats:2},ref:"all"};
+const GOALS=[
+ {k:"purLow",n:"Klangreinheit tief (F–B)",dir:1,steps:[8,15,22],cap:95},
+ {k:"purHigh",n:"Klangreinheit hoch (ab d)",dir:1,steps:[5,10,15],cap:95},
+ {k:"ppPur",n:"Leiser tiefer Ton",dir:1,steps:[8,15,20],cap:95},
+ {k:"stab",n:"Tonstabilität",dir:-1,rel:[.15,.25,.35],floor:4,unit:" ct"},
+ {k:"inton",n:"Intonation Ø",dir:-1,rel:[.15,.25,.35],floor:4,unit:" ct"},
+ {k:"slur",n:"Lippenbindungen sauber",dir:1,steps:[5,10,15],cap:98,unit:" %"},
+ {k:"highest",n:"Höchster sauberer Ton",dir:1,steps:[0,1,2],note:true},
+ {k:"ladder",n:"Fingertempo F-Dur (Test)",dir:1,steps:[8,16,24],testOnly:true,unit:" BPM"}];
+function planOf(sessions,plan){if(!plan)return null;const base=sessions.find(s=>s.id===plan.baselineId);if(!base)return null;
+  const after=sessions.filter(s=>s.id>base.id),ends=after.filter(s=>s.role==="phaseEnd");
+  const phase=Math.min(ends.length,3),lastEnd=ends.length?ends[ends.length-1]:base;
+  const trainings=after.filter(s=>s.type==="training"&&s.id>lastEnd.id).length;
+  const len=phase<3?plan.len[phase]:0,totalLen=plan.len.reduce((a,b)=>a+b,0);
+  const n=plan.len.slice(0,phase).reduce((a,b)=>a+b,0)+Math.min(trainings,len);
+  return{plan,base,phase,trainings,len,due:phase<3&&trainings>=len,done:phase>=3,n,totalLen,
+    week:Math.min(Math.floor(n/3)+1,Math.ceil(totalLen/3)),totalWeeks:Math.ceil(totalLen/3),ends,after};}
+function gTarget(g,b,p){if(b==null)return null;if(g.rel)return+Math.max(g.floor,b*(1-g.rel[p])).toFixed(1);return Math.min(g.cap??999,b+g.steps[p]);}
+function gCurrent(g,P){if(g.testOnly){const t=[P.base,...P.ends].filter(s=>s.sum[g.k]!=null);return t.length?t[t.length-1].sum[g.k]:null;}
+  const src=[P.base,...P.after].filter(s=>s.sum[g.k]!=null).slice(-3);if(!src.length)return null;
+  const v=src.map(s=>s.sum[g.k]);return g.note?Math.max(...v):g.rel?+mean(v).toFixed(1):Math.round(mean(v));}
+function gMet(g,cur,t){return cur!=null&&t!=null&&(g.dir>0?cur>=t:cur<=t);}
+function gStatus(g,P,cur){const p=Math.min(P.phase,2),b=P.base.sum[g.k],t=gTarget(g,b,p);
+  if(b==null)return{cls:"",txt:"kein Startwert"};if(cur==null)return{cls:"",txt:"noch keine Daten"};
+  if(gMet(g,cur,t))return{cls:"good",txt:"Ziel erreicht"};if(g.testOnly)return{cls:"",txt:"Messung beim Test"};
+  const prev=p===0?b:gTarget(g,b,p-1),f=P.done?1:clamp(P.trainings/Math.max(1,P.len),0,1),exp=prev+(t-prev)*f;
+  const tol=Math.max(Math.abs(t-prev)*.5,g.note?.5:1),gap=(cur-exp)*g.dir;
+  return gap>=0?{cls:"good",txt:"auf Kurs"}:gap>=-tol?{cls:"warn",txt:"knapp"}:{cls:"bad",txt:"hinterher"};}
+const gFmt=(g,v)=>v==null?"–":g.note?short(v):v+(g.unit||"");
+function goalsTable(P){const p=Math.min(P.phase,2);
+  return`<div class="reslist">${GOALS.map(g=>{const b=P.base.sum[g.k],c=gCurrent(g,P),t=gTarget(g,b,p),st=gStatus(g,P,c);
+    return`<div class="resrow"><div style="min-width:0"><div>${g.n}</div><div class="small mono muted">Start ${gFmt(g,b)} · jetzt ${gFmt(g,c)} · Ziel ${gFmt(g,t)}</div></div><span><span class="chip ${st.cls}">${st.txt}</span></span></div>`;}).join("")}</div><p class="small muted" style="margin-top:6px">„Jetzt“ = Schnitt der letzten 3 Sitzungen (Fingertempo: letzter Test). „Auf Kurs“ heißt: Du liegst mindestens dort, wo du nach ${P.trainings} von ${P.len||12} Einheiten dieser Phase sein solltest.</p>`;}
+function phaseBar(P){return`<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px">${PHASES.map((ph,i)=>{
+  const f=i<P.phase?1:i>P.phase?0:clamp(P.trainings/Math.max(1,P.len),0,1);
+  return`<div><div class="progress" style="height:8px"><i style="width:${f*100}%"></i></div><div class="small ${i===P.phase?"":"muted"}" style="margin-top:4px">${ph.name}<br><span class="muted">Wo ${ph.weeks}</span></div></div>`;}).join("")}</div>`;}
+function sessionCfg(type,P){if(type==="test")return TESTCFG;const ph=P&&!P.done?PHASES[P.phase]:null;
+  return ph?{tone:ph.tone,slur:ph.slur,ref:ph.ref}:{tone:{sec:S().toneSec,mode:"steady"},slur:{bpm:60,beats:2},ref:"all"};}
+
+async function runSession(type,forceBase=false){
   try{await audioStart();}catch(e){return micError(e);}
   Ctl.abort=false;Ctl.skip=false;Ctl.pause=false;keepAwake();
-  const idx=DB.sessions.filter(s=>s.type==="training"&&!s.demo).length;
-  runnerOpen(type==="test"?"Standortbestimmung":"Training");const res={};const t0=Date.now();
+  const real=DB.sessions.filter(s=>!s.demo);const idx=real.filter(s=>s.type==="training").length;
+  const P=planOf(real,DB.plan);const cfg=sessionCfg(type,P);
+  let role=null,planPhase=null;if(type==="test"){if(!P||P.done||forceBase)role="baseline";else if(P.due){role="phaseEnd";planPhase=P.phase;}}
+  runnerOpen(type==="test"?(role==="phaseEnd"?"Zwischenprüfung":"Standortbestimmung"):"Training");const res={};const t0=Date.now();
   try{
     await stepBreath();prog(.04);await stepTune(res);prog(.1);
-    await stepLong(res,type==="test"?6:S().toneSec);
-    await stepSlurs(res);await stepClimb(res,1);
+    await stepLong(res,cfg.tone.sec,cfg.tone.mode);
+    await stepSlurs(res,cfg.slur);await stepClimb(res,1);
     if(type==="test")await stepClimb(res,-1);
-    await stepMatch(res);
+    await stepMatch(res,cfg.ref);
     if(type==="test")await stepLadder(res);else await stepFinger(res,idx);
     await stepPP(res);
   }catch(e){if(e instanceof Abort){runnerClose();toast("Sitzung abgebrochen. Nichts gespeichert.");return;}throw e;}
-  const sess={id:Date.now(),date:new Date().toISOString(),type,dur:Math.round((Date.now()-t0)/1000),res,sum:summarize(res)};
-  DB.sessions.push(sess);save();runnerClose();showResult(sess);}
+  const sess={id:Date.now(),date:new Date().toISOString(),type,dur:Math.round((Date.now()-t0)/1000),res,sum:summarize(res),
+    role,planPhase,phase:P&&!P.done&&type==="training"?P.phase:null};
+  DB.sessions.push(sess);if(role==="baseline")DB.plan={baselineId:sess.id,len:[12,12,12],started:sess.date};save();runnerClose();showResult(sess);}
 function micError(e){const msg=e&&e.message==="nomedia"
   ?"Dieser Browser gibt hier kein Mikrofon frei. Öffne die Datei in Chrome, Edge oder Firefox (am Laptop/Tablet) oder über eine https-Adresse."
   :"Das Mikrofon wurde nicht freigegeben. Erlaube den Zugriff in der Adressleiste des Browsers und versuche es noch einmal.";
@@ -525,16 +596,31 @@ function showResult(s){const el=document.getElementById("runner");el.hidden=fals
     ["Höchster sauberer Ton",`<span class="chip">${m.highest!=null?short(m.highest):"–"}</span>`,""],
     ...(s.type==="test"?[["Tiefster sauberer Ton",`<span class="chip">${m.lowest!=null?short(m.lowest):"–"}</span>`,""],["Tempo-Leiter F-Dur (≥ 85 %)",chip(m.ladder,""," BPM"),""]]:[]),
     ...(m.finger?[[PATTERNS[m.finger.p].name+" @ "+m.finger.bpm,chip(m.finger.acc,band(m.finger.acc,90,70)," %"),""]]:[]),
-    ["Leiser tiefer Ton (pp)",chip(m.ppPur,band(m.ppPur,65,45)),delta(m.ppPur,prevAvg("ppPur",id))]];
+    ["Leiser tiefer Ton (pp)",chip(m.ppPur,band(m.ppPur,65,45)),delta(m.ppPur,prevAvg("ppPur",id))],
+    ...(m.dyn!=null?[["Dynamikumfang Schwelltöne",chip(m.dyn,band(m.dyn,20,12)," dB"),delta(m.dyn,prevAvg("dyn",id),false," dB")]]:[])];
   let rangeOffer="";if(m.highest!=null&&m.highest>S().high){const last2=DB.sessions.filter(x=>!x.demo).slice(-2);
     if(last2.length===2&&last2.every(x=>x.sum.highest!=null&&x.sum.highest>S().high))rangeOffer=`<div class="notice"><p>Du hast zweimal in Folge <b>${short(Math.min(...last2.map(x=>x.sum.highest)))}</b> sauber gehalten. Soll dein Übungsumfang bis dorthin wachsen?</p><div class="row" style="margin-top:8px"><button class="btn primary" id="growBtn">Tonumfang erweitern</button></div></div>`;}
-  el.innerHTML=`<div class="rwrap"><div><div class="eyebrow">${s.type==="test"?"Standortbestimmung":"Training"} · ${fmtDate(s.date)} · ${Math.round(s.dur/60)} min</div><h2>Gut gemacht. Hier ist dein ehrlicher Stand.</h2></div>
+  const planBox=planResultBox(s);
+  el.innerHTML=`<div class="rwrap"><div><div class="eyebrow">${s.role==="phaseEnd"?"Zwischenprüfung":s.type==="test"?"Standortbestimmung":"Training"} · ${fmtDate(s.date)} · ${Math.round(s.dur/60)} min</div><h2>Gut gemacht. Hier ist dein ehrlicher Stand.</h2></div>
    <div class="card"><div class="reslist">${rows.map(r=>`<div class="resrow"><span>${r[0]}</span><span class="row" style="gap:8px">${r[2]}${r[1]}</span></div>`).join("")}</div>
    <p class="small muted" style="margin-top:10px">Klangreinheit 0–100: Verhältnis von Ton zu Rauschen. Vergleichbar nur bei gleichem Raum, Mikrofon und Abstand.</p></div>
-   <div class="card stack"><h3>Was du mitnimmst</h3>${feedback(s).map(t=>`<p>${t}</p>`).join("")}</div>${rangeOffer}
+   ${planBox}<div class="card stack"><h3>Was du mitnimmst</h3>${feedback(s).map(t=>`<p>${t}</p>`).join("")}</div>${rangeOffer}
    <div class="controls"><button class="btn primary big" id="doneBtn">Fertig</button></div></div>`;
   document.getElementById("doneBtn").onclick=()=>{el.hidden=true;el.innerHTML="";document.body.style.overflow="";render();};
+  const rp=document.getElementById("repeatPhase");if(rp)rp.onclick=()=>{s.role="extraTest";const P=planOf(DB.sessions.filter(x=>!x.demo),DB.plan);if(P&&!P.done)DB.plan.len[P.phase]+=6;save();rp.parentElement.innerHTML='<span class="chip good">Phase um 2 Wochen verlängert</span>';};
   const g=document.getElementById("growBtn");if(g)g.onclick=()=>{S().high=Math.min(...DB.sessions.filter(x=>!x.demo).slice(-2).map(x=>x.sum.highest));save();g.parentElement.innerHTML='<span class="chip good">Erweitert bis '+short(S().high)+'</span>';};}
+
+function planResultBox(s){
+  if(s.role==="baseline")return`<div class="notice"><p><b>Dein 12-Wochen-Plan startet jetzt.</b> Diese Messung ist dein Startwert. Nach jeder Phase (12 Einheiten) folgt eine Zwischenprüfung gegen konkrete Ziele. Du findest sie auf „Heute“ und unter „Entwicklung“.</p></div>`;
+  if(s.role!=="phaseEnd"&&s.role!=="extraTest")return"";
+  const plan=s.demo?DB.demoPlan:DB.plan;if(!plan)return"";const base=DB.sessions.find(x=>x.id===plan.baselineId);if(!base)return"";
+  const p=s.planPhase;const rows=GOALS.map(g=>{const b=base.sum[g.k],t=gTarget(g,b,p),v=s.sum[g.k];return{g,b,t,v,ok:gMet(g,v,t)};}).filter(r=>r.b!=null);
+  const hit=rows.filter(r=>r.ok).length;const verdict=hit>=Math.ceil(rows.length*.6);
+  return`<div class="card stack"><h3>Phase ${PHASES[p].name}: ${hit} von ${rows.length} Zielen erreicht</h3>
+   <div class="tablewrap"><table><thead><tr><th>Ziel</th><th class="n">Start</th><th class="n">Ziel</th><th class="n">Heute</th><th></th></tr></thead><tbody>
+   ${rows.map(r=>`<tr><td>${r.g.n}</td><td class="n">${gFmt(r.g,r.b)}</td><td class="n">${gFmt(r.g,r.t)}</td><td class="n">${gFmt(r.g,r.v)}</td><td>${r.ok?'<span class="chip good">erreicht</span>':'<span class="chip warn">offen</span>'}</td></tr>`).join("")}</tbody></table></div>
+   <p>${s.role==="extraTest"?"Diese Phase wurde verlängert.":verdict?(p<2?"Stark. Die nächste Phase „"+PHASES[p+1].name+"“ beginnt mit deinem nächsten Training.":"Plan abgeschlossen. Du kannst mit einer neuen Standortbestimmung einen nächsten Plan auf deinem neuen Niveau starten."):"Ehrlich: Mehrere Ziele sind noch offen. Das ist normal, Ansatz braucht Zeit. Du kannst trotzdem weitergehen oder die Phase um 2 Wochen verlängern und dann noch einmal prüfen."}</p>
+   ${s.role==="phaseEnd"&&!verdict&&!s.demo?'<div class="row"><button class="btn" id="repeatPhase">Phase um 2 Wochen verlängern</button></div>':""}</div>`;}
 
 /* ================= Ansichten ================= */
 const fmtDate=d=>new Date(d).toLocaleDateString("de-DE",{day:"2-digit",month:"2-digit",year:"2-digit"});
@@ -548,32 +634,46 @@ document.querySelectorAll("nav.tabs button").forEach(b=>b.onclick=()=>{TAB=b.dat
 
 function viewToday(v){const real=DB.sessions.filter(s=>!s.demo);const wk=weekKey(new Date());const thisW=real.filter(s=>weekKey(s.date)===wk).length;
   const idx=real.filter(s=>s.type==="training").length;const pid=ROT[idx%ROT.length];
-  const tests=real.filter(s=>s.type==="test");const lastTest=tests[tests.length-1];
-  const needTest=!lastTest||(Date.now()-new Date(lastTest.date))>27*864e5;
-  const lt=longToneList();
-  v.innerHTML=`
-  ${needTest?`<div class="notice"><p><b>${lastTest?"Zeit für die nächste Standortbestimmung.":"Starte mit einer Standortbestimmung."}</b> Sie misst deinen Ist-Stand: Klang, Stabilität, Intonation, Tonumfang nach oben und unten und dein sauberes Fingertempo. Danach alle 4 Wochen wiederholen. So siehst du schwarz auf weiß, was sich bewegt.</p>
-    <div class="row" style="margin-top:10px"><button class="btn primary" id="testBtn">Standortbestimmung starten (ca. 15 min)</button></div></div>`:""}
+  const P=planOf(real,DB.plan);const cfg=sessionCfg("training",P);const lt=longToneList();
+  const needTest=!P||P.due||P.done;
+  let planCard;
+  if(!P)planCard=`<div class="card stack"><div class="eyebrow">Dein Übungsplan</div><h2>12 Wochen, 3 Phasen, messbare Ziele</h2>
+    <ol class="plan">${PHASES.map((ph,i)=>`<li><span class="t">Wo ${ph.weeks}</span><div><b>${ph.name}</b>: ${ph.focus}<br><span class="muted small">${ph.plan}</span></div></li>`).join("")}</ol>
+    <p class="small muted">Du übst an freien Tagen, Ziel sind 3 Einheiten pro Woche. Der Plan zählt Einheiten, nicht Kalendertage. Fällt eine Woche aus, geht nichts verloren. Den Anfang macht eine Standortbestimmung als Startwert. Daraus berechnet die App deine Ziele für jede Phase und prüft sie nach jeder Phase.</p>
+    <div class="row"><button class="btn primary big" id="testBtn">Plan starten: Standortbestimmung (ca. 15 min)</button></div></div>`;
+  else if(P.done)planCard=`<div class="notice"><p><b>Dein 12-Wochen-Plan ist abgeschlossen.</b> Unter „Entwicklung“ siehst du den Vergleich vom Start bis heute. Eine neue Standortbestimmung startet den nächsten Plan, mit Zielen auf deinem neuen Niveau.</p>
+    <div class="row" style="margin-top:10px"><button class="btn primary" id="testBtn">Neuen Plan starten</button></div></div>`;
+  else{const ph=PHASES[P.phase];const missing=GOALS.filter(g=>P.base.sum[g.k]==null).length;
+    planCard=(missing>=3&&P.phase===0?`<div class="notice"><p><b>Dein Startwert ist unvollständig</b> (${missing} von ${GOALS.length} Werten fehlen, z. B. durch Überspringen). Ohne Startwert kann die App keine Ziele berechnen.</p><div class="row" style="margin-top:10px"><button class="btn primary" id="rebase">Startwert neu messen</button></div></div>`:"")+`<div class="card stack"><div class="row" style="justify-content:space-between"><div><div class="eyebrow">Woche ${P.week} von ${P.totalWeeks} · Phase ${P.phase+1}</div><h2>${ph.name}</h2></div>
+      <span class="chip">${Math.min(P.trainings,P.len)} / ${P.len} Einheiten</span></div>
+      ${phaseBar(P)}
+      <p>${ph.focus}.</p>
+      ${P.due?`<div class="notice"><p><b>Zwischenprüfung fällig.</b> Du hast alle ${P.len} Einheiten der Phase „${ph.name}“ geschafft. Die Prüfung misst deinen Stand gegen die Phasenziele.</p>
+        <div class="row" style="margin-top:10px"><button class="btn primary" id="testBtn">Zwischenprüfung starten</button></div></div>`
+       :`<p class="muted">${ph.daily[idx%3]}</p>`}
+      <div class="stack small">${GOALS.map(g=>{const c=gCurrent(g,P),st=gStatus(g,P,c);return`<div class="row" style="justify-content:space-between"><span>${g.n}</span><span class="row" style="gap:8px"><span class="mono muted">${gFmt(g,c)} → ${gFmt(g,gTarget(g,P.base.sum[g.k],P.phase))}</span><span class="chip ${st.cls}">${st.txt}</span></span></div>`;}).join("")}</div></div>`;}
+  v.innerHTML=`${planCard}
   <div class="card stack">
     <div class="row" style="justify-content:space-between"><div><div class="eyebrow">Diese Woche</div><h2>${thisW>=3?"Wochenziel erreicht":"Training "+Math.min(thisW+1,3)+" von 3"}</h2></div>
       <div class="week">${[0,1,2].map(i=>`<span class="dot ${i<thisW?"done":""}">${i+1}</span>`).join("")}</div></div>
     <ol class="plan">
       <li><span class="t">1:30</span><div><b>Ankommen</b><br><span class="muted small">Atmung 4 ein / 8 aus, Stimmton ${short(inRange(46)?46:S().low)}</span></div></li>
-      <li><span class="t">3:30</span><div><b>Klangqualität: lange Töne</b><br><span class="muted small">${lt.map(short).join(" · ")} · je ${S().toneSec} s. Gemessen werden Reinheit, Stabilität und Ansprache.</span></div></li>
-      <li><span class="t">3:30</span><div><b>Tonhöhe &amp; Höhe: Lippenbindungen + Höhen-Test</b><br><span class="muted small">${slurList().map(s=>short(s[0])+"–"+short(s[1])).join(" · ")} bei 60 BPM, dann ab ${short(Math.max(50,S().low))} aufwärts, so weit es sauber geht</span></div></li>
-      <li><span class="t">2:00</span><div><b>Intonation: hören &amp; treffen</b><br><span class="muted small">Referenzton hören, nachspielen. Gemessen werden der erste Moment und der eingeschwungene Ton.</span></div></li>
+      <li><span class="t">3:30</span><div><b>Klangqualität: ${{steady:"lange Töne",swell:"Schwelltöne pp → f → pp",soft:"lange leise Töne (p)"}[cfg.tone.mode]}</b><br><span class="muted small">${lt.map(short).join(" · ")} · je ${cfg.tone.sec} s. Gemessen werden Reinheit, Stabilität und Ansprache${cfg.tone.mode==="swell"?" sowie der Dynamikumfang":""}.</span></div></li>
+      <li><span class="t">3:30</span><div><b>Tonhöhe &amp; Höhe: Lippenbindungen + Höhen-Test</b><br><span class="muted small">${slurList().map(s=>short(s[0])+"–"+short(s[1])).join(" · ")} in ${cfg.slur.beats===2?"Halben":"Vierteln"} bei ${cfg.slur.bpm} BPM, dann ab ${short(Math.max(50,S().low))} aufwärts, so weit es sauber geht</span></div></li>
+      <li><span class="t">2:00</span><div><b>Intonation: ${cfg.ref==="all"?"hören &amp; treffen":"aus dem Gedächtnis"}</b><br><span class="muted small">${cfg.ref==="all"?"Referenzton hören, nachspielen.":"Nur der erste Ton kommt als Referenz, die anderen spielst du nach innerem Hören."} Gemessen werden der erste Moment und der eingeschwungene Ton.</span></div></li>
       <li><span class="t">3:00</span><div><b>Fingerfertigkeit: ${PATTERNS[pid].name}</b><br><span class="muted small">3 Versuche bei ${S().tempos[pid]} BPM (Achtel). Das Tempo passt sich automatisch an.</span></div></li>
       <li><span class="t">1:00</span><div><b>Ausklang</b><br><span class="muted small">Leises ${short(S().low)}, ohne Rauschen</span></div></li>
     </ol>
-    <div class="row"><button class="btn primary big" id="goBtn">Training starten</button>
-      ${!needTest?`<button class="btn ghost" id="testBtn">Standortbestimmung</button>`:""}</div>
+    <div class="row"><button class="btn ${P&&!P.due?"primary big":""}" id="goBtn">${P?"Training starten":"Ohne Plan trainieren"}</button>
+      ${!needTest?`<button class="btn ghost" id="testBtn2">Zusätzliche Standortbestimmung</button>`:""}</div>
     <p class="small muted">Mikrofon etwa 1 m vor dem Schallstück, immer gleicher Platz. Kopfhörer sind ideal (Metronom/Referenzton stören die Messung dann nicht). Freihändig: Die App erkennt, wann du spielst, und geht automatisch weiter.</p>
   </div>`;
   document.getElementById("goBtn").onclick=()=>runSession("training");
-  document.getElementById("testBtn").onclick=()=>runSession("test");}
+  const rb=document.getElementById("rebase");if(rb)rb.onclick=()=>runSession("test",true);
+  [document.getElementById("testBtn"),document.getElementById("testBtn2")].forEach(b=>{if(b)b.onclick=()=>runSession("test");});}
 
 /* ---------- Charts ---------- */
-function lineChart(host,{series,yMin,yMax,lowerBetter,unit="",yFmt=v=>Math.round(v),height=190,step=false,connect=false}){
+function lineChart(host,{series,yMin,yMax,lowerBetter,unit="",yFmt=v=>Math.round(v),height=190,step=false,connect=false,refs=[]}){
   const W=Math.max(280,host.clientWidth||600),H=height,pl=38,pr=48,pt=12,pb=26;
   const n=Math.max(...series.map(s=>s.pts.length));const xs=i=>pl+(n<=1?(W-pl-pr)/2:i*(W-pl-pr)/(n-1));
   const ys=v=>pt+(1-(v-yMin)/(yMax-yMin))*(H-pt-pb);
@@ -588,6 +688,7 @@ function lineChart(host,{series,yMin,yMax,lowerBetter,unit="",yFmt=v=>Math.round
     pts.forEach((p,i)=>{if(p&&(i===pts.length-1||n<=12))s+=`<circle cx="${p[0]}" cy="${p[1]}" r="${i===pts.length-1?4.5:3}" fill="${se.color}" stroke="var(--surface)" stroke-width="2"/>`;});
     const lastI=pts.map((p,i)=>p?i:-1).filter(i=>i>=0).pop();
     if(lastI!=null&&series.length>1)s+=`<text class="lbl" x="${pts[lastI][0]+8}" y="${pts[lastI][1]+4}">${se.short||se.name}</text>`;});
+  refs.filter(r=>r.v!=null&&r.v>=yMin&&r.v<=yMax).forEach(r=>{s+=`<line x1="${pl}" x2="${W-pr}" y1="${ys(r.v)}" y2="${ys(r.v)}" stroke="${r.color}" stroke-width="1.5" stroke-dasharray="5 4" opacity=".8"/><text x="${pl+4}" y="${ys(r.v)-4}">${r.label}</text>`;});
   s+=`<line class="xh" x1="0" x2="0" y1="${pt}" y2="${H-pb}" stroke="var(--ink-2)" stroke-dasharray="3 3" visibility="hidden"/>`;
   s+=`<rect x="${pl}" y="${pt}" width="${W-pl-pr}" height="${H-pt-pb}" fill="transparent" class="hit"/></svg><div class="tip" hidden></div>`;
   host.innerHTML=s;const svg=host.querySelector("svg"),tip=host.querySelector(".tip"),xh=host.querySelector(".xh");
@@ -615,14 +716,22 @@ function viewProgress(v){const all=DB.sessions;const demo=all.some(s=>s.demo);
   const weeksHit=Object.values(wk).filter(x=>x>=3).length;
   const last=ss[ss.length-1].sum,first=ss[0].sum;
   const tests=ss.filter(s=>s.type==="test");
+  const PP=planOf(ss,demo?DB.demoPlan:DB.plan);
+  const weeks=[];if(PP){const st=new Date(PP.base.date);for(let w=0;w<PP.totalWeeks;w++){const d=new Date(st.getTime()+w*7*864e5);if(d>new Date())break;weeks.push({k:weekKey(d),n:0});}
+    ss.filter(s=>s.id>=PP.base.id).forEach(s=>{const x=weeks.find(w=>w.k===weekKey(s.date));if(x)x.n++;});}
+  const planHtml=PP?`<div class="card stack"><div class="row" style="justify-content:space-between"><div><div class="eyebrow">12-Wochen-Plan · Start ${fmtDate(PP.base.date)}</div><h3>${PP.done?"Plan abgeschlossen":"Woche "+PP.week+" · Phase "+PHASES[PP.phase].name}</h3></div></div>
+    ${phaseBar(PP)}${goalsTable(PP)}
+    <div><div class="small muted" style="margin-bottom:6px">Regelmäßigkeit: Einheiten pro Kalenderwoche seit Planstart (Ziel 3)</div>
+    <div class="week" style="flex-wrap:wrap">${weeks.map(w=>`<span class="dot ${w.n>=3?"done":""}" title="${w.n} Einheiten">${w.n}</span>`).join("")}</div></div></div>`:"";
   v.innerHTML=`${demo?`<div class="notice row" style="justify-content:space-between"><span><b>Beispieldaten</b> – erfunden, nur zur Ansicht.</span><button class="btn" id="demoOff">Beispieldaten entfernen</button></div>`:""}
+  ${planHtml}
   <div class="kpis">
     <div class="card kpi"><div class="eyebrow">Sitzungen</div><div class="v">${ss.length}</div><div class="small muted">${weeksHit} Wochen mit 3 × geübt</div></div>
     <div class="card kpi"><div class="eyebrow">Klang tief</div><div class="v">${last.purLow??"–"}</div><div class="small muted">Start: ${first.purLow??"–"}</div></div>
     <div class="card kpi"><div class="eyebrow">Klang hoch</div><div class="v">${last.purHigh??"–"}</div><div class="small muted">Start: ${first.purHigh??"–"}</div></div>
     <div class="card kpi"><div class="eyebrow">Höchster Ton</div><div class="v">${last.highest!=null?short(last.highest):"–"}</div><div class="small muted">Start: ${first.highest!=null?short(first.highest):"–"}</div></div>
   </div>
-  <div class="card"><h3>Klangreinheit nach Lage</h3><p class="small muted">0–100, höher ist besser. Das Rauschen in der Tiefe sollte die blaue Linie nach oben bringen.</p>
+  <div class="card"><h3>Klangreinheit nach Lage</h3><p class="small muted">0–100, höher ist besser. Gestrichelt: Ziel der aktuellen Phase. Weniger Rauschen in der Tiefe bringt die blaue Linie nach oben.</p>
     <div class="legend"><span><i style="background:var(--s1)"></i>tief (F–B)</span><span><i style="background:var(--s2)"></i>Mitte</span><span><i style="background:var(--s3)"></i>hoch (ab d)</span></div><div class="chart" id="cPur"></div></div>
   <div class="grid2">
     <div class="card"><h3>Tonstabilität</h3><p class="small muted">Schwankung beim Halten in Cent, tiefer ist besser</p><div class="chart" id="cStab"></div></div>
@@ -636,11 +745,13 @@ function viewProgress(v){const all=DB.sessions;const demo=all.some(s=>s.demo);
   <div class="card"><h3>Dein Intonationsprofil</h3><p class="small muted">Ø Abweichung je Ton aus den letzten 5 Sitzungen. Orange = zu hoch, blau = zu tief. Das grüne Band ist ±5 Cent.</p><div class="chart" id="cProf"></div><div class="stack small" id="profTips" style="margin-top:8px"></div></div>
   ${tests.length?`<div class="card"><h3>Standortbestimmungen im Vergleich</h3><div class="tablewrap" id="testTable"></div></div>`:""}
   <div class="card"><h3>Letzte Sitzungen</h3><div class="tablewrap" id="sessTable"></div></div>`;
-  const dO=document.getElementById("demoOff");if(dO)dO.onclick=()=>{DB.sessions=DB.sessions.filter(s=>!s.demo);save();render();};
-  lineChart(document.getElementById("cPur"),{series:[{name:"tief",color:"var(--s1)",pts:P("purLow")},{name:"Mitte",color:"var(--s2)",pts:P("purMid")},{name:"hoch",color:"var(--s3)",pts:P("purHigh")}],yMin:0,yMax:100});
+  const dO=document.getElementById("demoOff");if(dO)dO.onclick=()=>{DB.sessions=DB.sessions.filter(s=>!s.demo);DB.demoPlan=null;save();render();};
+  const tg=k=>{if(!PP)return null;const g=GOALS.find(x=>x.k===k);return gTarget(g,PP.base.sum[k],Math.min(PP.phase,2));};
+  lineChart(document.getElementById("cPur"),{series:[{name:"tief",color:"var(--s1)",pts:P("purLow")},{name:"Mitte",color:"var(--s2)",pts:P("purMid")},{name:"hoch",color:"var(--s3)",pts:P("purHigh")}],yMin:0,yMax:100,
+    refs:[{v:tg("purLow"),color:"var(--s1)",label:"Ziel tief"},{v:tg("purHigh"),color:"var(--s3)",label:"Ziel hoch"}]});
   const mx=k=>Math.max(20,...ss.map(s=>s.sum[k]||0));
-  lineChart(document.getElementById("cStab"),{series:[{name:"Schwankung",color:"var(--s1)",pts:P("stab")}],yMin:0,yMax:Math.ceil(mx("stab")/5)*5,unit:" ct"});
-  lineChart(document.getElementById("cInt"),{series:[{name:"Abweichung",color:"var(--s1)",pts:P("inton")}],yMin:0,yMax:Math.ceil(mx("inton")/5)*5,unit:" ct"});
+  lineChart(document.getElementById("cStab"),{series:[{name:"Schwankung",color:"var(--s1)",pts:P("stab")}],yMin:0,yMax:Math.ceil(mx("stab")/5)*5,unit:" ct",refs:[{v:tg("stab"),color:"var(--s1)",label:"Ziel"}]});
+  lineChart(document.getElementById("cInt"),{series:[{name:"Abweichung",color:"var(--s1)",pts:P("inton")}],yMin:0,yMax:Math.ceil(mx("inton")/5)*5,unit:" ct",refs:[{v:tg("inton"),color:"var(--s1)",label:"Ziel"}]});
   const his=ss.map(s=>s.sum.highest).filter(x=>x!=null);const hMin=Math.min(48,...his)-1,hMax=Math.max(S().high+2,...his)+1;
   lineChart(document.getElementById("cHi"),{series:[{name:"höchster Ton",color:"var(--s3)",pts:P("highest"),fmt:short}],yMin:hMin,yMax:hMax,step:true,yFmt:x=>short(Math.round(x))});
   const fp=pid=>ss.map(s=>({d:d(s),v:s.sum.finger&&s.sum.finger.p===pid?s.sum.finger.bpm:null}));
@@ -655,7 +766,7 @@ function viewProgress(v){const all=DB.sessions;const demo=all.some(s=>s.demo);
     <tr><td>Höchster Ton</td><td class="n">${t0.highest!=null?short(t0.highest):"–"}</td><td class="n">${t1.highest!=null?short(t1.highest):"–"}</td><td></td></tr>
     <tr><td>Tiefster Ton</td><td class="n">${t0.lowest!=null?short(t0.lowest):"–"}</td><td class="n">${t1.lowest!=null?short(t1.lowest):"–"}</td><td></td></tr></tbody></table>`;}
   document.getElementById("sessTable").innerHTML=`<table><thead><tr><th>Datum</th><th>Art</th><th class="n">tief</th><th class="n">hoch</th><th class="n">Stab.</th><th class="n">Inton.</th><th class="n">Höchst</th><th class="n">Finger</th><th></th></tr></thead><tbody>
-   ${[...ss].reverse().slice(0,15).map(s=>`<tr><td>${fmtDate(s.date)}</td><td>${s.type==="test"?"Test":"Training"}${s.demo?" (Bsp.)":""}</td><td class="n">${s.sum.purLow??"–"}</td><td class="n">${s.sum.purHigh??"–"}</td><td class="n">${s.sum.stab??"–"}</td><td class="n">${s.sum.inton??"–"}</td><td class="n">${s.sum.highest!=null?short(s.sum.highest):"–"}</td><td class="n">${s.sum.finger?s.sum.finger.bpm+"/"+s.sum.finger.acc+"%":s.sum.ladder?s.sum.ladder+" max":"–"}</td>
+   ${[...ss].reverse().slice(0,15).map(s=>`<tr><td>${fmtDate(s.date)}</td><td>${s.role==="phaseEnd"?"Prüfung":s.type==="test"?"Test":"Training"}${s.demo?" (Bsp.)":""}</td><td class="n">${s.sum.purLow??"–"}</td><td class="n">${s.sum.purHigh??"–"}</td><td class="n">${s.sum.stab??"–"}</td><td class="n">${s.sum.inton??"–"}</td><td class="n">${s.sum.highest!=null?short(s.sum.highest):"–"}</td><td class="n">${s.sum.finger?s.sum.finger.bpm+"/"+s.sum.finger.acc+"%":s.sum.ladder?s.sum.ladder+" max":"–"}</td>
    <td><button class="btn ghost small" data-open="${s.id}">Details</button></td></tr>`).join("")}</tbody></table>`;
   v.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>showResult(DB.sessions.find(s=>s.id==b.dataset.open)));}
 
@@ -691,7 +802,7 @@ function viewSettings(v){const s=S();const opts=(sel,from,to)=>Array.from({lengt
     <label class="field">Stimmton a¹ in Hz (Standard 442)<input type="number" id="sA4" min="430" max="450" step="1" value="${s.a4}"></label>
     <label class="field">Tiefster Übungston (klingend)<select id="sLow">${opts(s.low,34,48)}</select></label>
     <label class="field">Höchster Übungston (klingend)<select id="sHigh">${opts(s.high,50,67)}</select></label>
-    <label class="field">Dauer lange Töne (Sekunden)<input type="number" id="sTone" min="4" max="15" value="${s.toneSec}"></label>
+    <label class="field">Dauer lange Töne ohne Plan (s)<input type="number" id="sTone" min="4" max="15" value="${s.toneSec}"></label>
     <label class="field">Metronom hörbar<select id="sMet"><option value="1" ${s.metroSound?"selected":""}>Ja</option><option value="0" ${!s.metroSound?"selected":""}>Nein, nur Lichtpunkte</option></select></label>
    </div>
    <p class="small muted">Voreinstellung: großes F (F2) bis kleines f (F3), klingend notiert. Falls du in B♭ liest oder dein „f“ eine Oktave höher meint, stell es hier um. Die Griffe gelten für das kompensierte B♭-Euphonium mit 4 Ventilen.</p></div>
@@ -710,8 +821,8 @@ function viewSettings(v){const s=S();const opts=(sel,from,to)=>Array.from({lengt
   $("sCal").onclick=async()=>{try{await audioStart();}catch(e){return micError(e);}const old=s.gateDb;s.gateDb=-120;const a=[];const off=on(f=>a.push(f.db));$("sCalOut").textContent="messe …";
     await new Promise(r=>setTimeout(r,3000));off();const amb=median(a);s.gateDb=Math.round(clamp(amb+10,-75,-25));save();$("sGate").value=s.gateDb;$("sCalOut").textContent="Raum: "+Math.round(amb)+" dB → Schwelle "+s.gateDb+" dB";if(isNaN(amb))s.gateDb=old;};
   $("sExp").onclick=()=>{const b=new Blob([JSON.stringify(DB,null,1)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="klangwerkstatt-"+new Date().toISOString().slice(0,10)+".json";a.click();};
-  $("sImp").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{const d=JSON.parse(t);if(!Array.isArray(d.sessions))throw 0;DB={settings:{...structuredClone(DEFAULTS),...d.settings},sessions:d.sessions};save();toast("Sicherung geladen: "+d.sessions.length+" Sitzungen.");render();}catch(x){toast("Die Datei ist keine gültige Klangwerkstatt-Sicherung.");}});};
-  let armed=false;$("sDel").onclick=e=>{if(!armed){armed=true;e.target.textContent="Wirklich alles löschen?";setTimeout(()=>{armed=false;e.target.textContent="Alle Daten löschen";},3500);return;}DB={settings:structuredClone(DEFAULTS),sessions:[]};save();toast("Alle Daten gelöscht.");render();};}
+  $("sImp").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{const d=JSON.parse(t);if(!Array.isArray(d.sessions))throw 0;DB={settings:{...structuredClone(DEFAULTS),...d.settings},sessions:d.sessions,plan:d.plan||null,demoPlan:null};save();toast("Sicherung geladen: "+d.sessions.length+" Sitzungen.");render();}catch(x){toast("Die Datei ist keine gültige Klangwerkstatt-Sicherung.");}});};
+  let armed=false;$("sDel").onclick=e=>{if(!armed){armed=true;e.target.textContent="Wirklich alles löschen?";setTimeout(()=>{armed=false;e.target.textContent="Alle Daten löschen";},3500);return;}DB={settings:structuredClone(DEFAULTS),sessions:[],plan:null,demoPlan:null};save();toast("Alle Daten gelöscht.");render();};}
 
 /* ---------- Beispieldaten (nur Ansicht) ---------- */
 function loadDemo(){const base=Date.now()-15*7*864e5;let seed=7;const rnd=()=>{seed=(seed*9301+49297)%233280;return seed/233280;};
@@ -721,7 +832,9 @@ function loadDemo(){const base=Date.now()-15*7*864e5;let seed=7;const rnd=()=>{s
     const pid=ROT[i%3];res.finger=type==="training"?{pattern:pid,bpm:[60,56,56][i%3]+Math.floor(i/3)*4,attempts:[{acc:Math.round(78+rnd()*20)}]}:null;
     if(type==="test"){res.lowest=41-Math.floor(p*3);res.ladder={best:72+Math.floor(p*3)*12};res.pp={purity:Math.round(40+p*30),missed:false};}
     DB.sessions.push({id:day,date:new Date(day).toISOString(),type,dur:900,demo:true,res,sum:summarize(res)});}
-  DB.sessions.sort((a,b)=>a.id-b.id);save();}
+  DB.sessions.sort((a,b)=>a.id-b.id);
+  const dt=DB.sessions.filter(s=>s.demo&&s.type==="test");if(dt.length){dt[0].role="baseline";dt.slice(1).forEach((s,i)=>{s.role="phaseEnd";s.planPhase=i;});DB.demoPlan={baselineId:dt[0].id,len:[11,11,12]};}
+  save();}
 
 /* ---------- Toast ---------- */
 function toast(msg,ms=4000){const t=document.createElement("div");t.className="card";t.setAttribute("role","status");

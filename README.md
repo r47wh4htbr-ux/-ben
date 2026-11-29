@@ -16,5 +16,15 @@ Die App läuft komplett offline im Browser. Deine Daten bleiben auf deinem Gerä
 5. Fingerfertigkeit: F-Dur / Terzen / chromatisch im Wechsel, Tempo passt sich an
 6. Ausklang: leiser tiefer Ton
 
-Alle 4 Wochen eine **Standortbestimmung** (mit Tiefen-Test und Tempo-Leiter).
-Im Reiter **Entwicklung** stehen dazu die Kurven und der Vergleich der Tests.
+## 12-Wochen-Plan mit Zielen
+Start: Standortbestimmung (= Startwert). Danach 3 Phasen à 12 Einheiten, an freien Tagen (Ziel 3 pro Woche):
+
+| Phase | Wochen | Inhalt |
+|---|---|---|
+| Fundament | 1–4 | Lange Töne 8 s mf, Bindungen in Halben @60, Hören & Treffen mit Referenz |
+| Aufbau | 5–8 | Schwelltöne 10 s pp→f→pp, Bindungen in Vierteln @60 |
+| Festigen | 9–12 | Lange leise Töne 12 s, Bindungen @76, Töne aus dem Gedächtnis |
+
+Nach jeder Phase: Zwischenprüfung gegen Zielwerte (aus dem Startwert berechnet).
+Laufende Überwachung: Status je Ziel (auf Kurs / knapp / hinterher), Ziellinien in den Kurven,
+Regelmäßigkeit pro Kalenderwoche. Phase bei Bedarf um 2 Wochen verlängerbar.
