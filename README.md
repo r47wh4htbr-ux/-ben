@@ -31,6 +31,7 @@ Regelmäßigkeit pro Kalenderwoche. Phase bei Bedarf um 2 Wochen verlängerbar.
 
 ## Einzelübungen, Dauer, Stufen
 - Reiter **Übungen**: jeder Block einzeln startbar, mit eigenen Einstellungen (zählt nicht in Plan/Zielkurven).
+- **Tonumfang** Standard G–f¹ mit einstellbaren Problemzonen (tief: Rauschen bis d, hoch: eng ab d¹).
 - **Dauer** je Training wählbar: 15 / 20 / 30 / 45 min. Die Blöcke laufen auf Zeit, mindestens so lange wie gewählt.
 - **Fingerübung in Stufen**: Leicht (Viertel), Mittel (Achtel), Schwer (Sechzehntel), jeweils mit eigenem Tempo.
 
