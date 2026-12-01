@@ -49,6 +49,11 @@ Regelmäßigkeit pro Kalenderwoche. Phase bei Bedarf um 2 Wochen verlängerbar.
 
 ## Umschreiben & an den Tonumfang anpassen
 - Je Passage (auch ganze Stücke per MusicXML „Alle Takte“): **Transponieren** mit automatischen Vorschlägen
-  (wenigste Töne außerhalb, kleine Verschiebung, einfache Tonart) und **phrasenweises Oktavieren**.
+  (wenigste Töne außerhalb, kleine Verschiebung, einfache Tonart), danach wahlweise:
+  - **Neu setzen** (Standard): Die Melodie wird im Zielumfang neu geführt. Rhythmus bleibt gleich; Tonhöhen werden
+    per Viterbi-Optimierung so gewählt, dass Melodierichtung, Intervallgrößen, Harmonie (Akkordtöne auf betonten
+    Zeiten, Akkorde aus der Melodie geschätzt) sowie Phrasenenden und Schlusston erhalten bleiben.
+    Einzelne Töne lassen sich festlegen, der Rest wird neu berechnet. Anzeige: Charakter-Kennzahlen.
+  - **Nur oktavieren** (phrasenweise) oder **nur transponieren**.
 - Notenbild (Bass- oder B♭-Violinschlüssel) mit markierten Änderungen; Speichern als neue Übungspassage;
   Export als MusicXML (z. B. für MuseScore). Notensatz mit [VexFlow](https://github.com/0xfe/vexflow) 4.2.3 (MIT), lokal unter `vendor/vexflow/`.
