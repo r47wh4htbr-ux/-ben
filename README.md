@@ -54,6 +54,8 @@ Regelmäßigkeit pro Kalenderwoche. Phase bei Bedarf um 2 Wochen verlängerbar.
     per Viterbi-Optimierung so gewählt, dass Melodierichtung, Intervallgrößen, Harmonie (Akkordtöne auf betonten
     Zeiten, Akkorde aus der Melodie geschätzt) sowie Phrasenenden und Schlusston erhalten bleiben.
     Einzelne Töne lassen sich festlegen, der Rest wird neu berechnet. Anzeige: Charakter-Kennzahlen.
+    **Dur/Moll** wird automatisch erkannt (Leitton, Schlusston, Gewichtung von Grundton/Dominante) oder aus MusicXML
+    übernommen und ist manuell einstellbar. In Moll: Harmonik i, iv, V (mit Leitton), VI, III, VII; erhöhte 6./7. Stufe.
   - **Nur oktavieren** (phrasenweise) oder **nur transponieren**.
 - Notenbild (Bass- oder B♭-Violinschlüssel) mit markierten Änderungen; Speichern als neue Übungspassage;
   Export als MusicXML (z. B. für MuseScore). Notensatz mit [VexFlow](https://github.com/0xfe/vexflow) 4.2.3 (MIT), lokal unter `vendor/vexflow/`.
