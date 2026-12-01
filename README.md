@@ -46,3 +46,9 @@ Regelmäßigkeit pro Kalenderwoche. Phase bei Bedarf um 2 Wochen verlängerbar.
 - **Datenschutz/Urheberrecht:** Noten liegen nur im Browser-Speicher (IndexedDB) des Geräts. Die App darf
   per Content-Security-Policy keine Daten senden. `.gitignore` hält Notendateien aus dem Repository fern.
 - PDF-Anzeige mit [pdf.js](https://github.com/mozilla/pdf.js) 3.11.174 (Apache-2.0), lokal unter `vendor/pdfjs/`.
+
+## Umschreiben & an den Tonumfang anpassen
+- Je Passage (auch ganze Stücke per MusicXML „Alle Takte“): **Transponieren** mit automatischen Vorschlägen
+  (wenigste Töne außerhalb, kleine Verschiebung, einfache Tonart) und **phrasenweises Oktavieren**.
+- Notenbild (Bass- oder B♭-Violinschlüssel) mit markierten Änderungen; Speichern als neue Übungspassage;
+  Export als MusicXML (z. B. für MuseScore). Notensatz mit [VexFlow](https://github.com/0xfe/vexflow) 4.2.3 (MIT), lokal unter `vendor/vexflow/`.
