@@ -764,7 +764,7 @@ function weekKey(d){const x=new Date(d);x.setHours(0,0,0,0);x.setDate(x.getDate(
 let TAB="heute";
 function render(){document.querySelectorAll("nav.tabs button").forEach(b=>b.setAttribute("aria-current",b.dataset.tab===TAB?"true":"false"));
   const v=document.getElementById("view");if(TAB!=="stimmgeraet")stopFreeTuner();
-  ({heute:viewToday,uebungen:viewSingles,noten:viewNotes,entwicklung:viewProgress,stimmgeraet:viewTuner,einstellungen:viewSettings})[TAB](v);}
+  return({heute:viewToday,uebungen:viewSingles,noten:viewNotes,entwicklung:viewProgress,stimmgeraet:viewTuner,einstellungen:viewSettings})[TAB](v);}
 document.querySelectorAll("nav.tabs button").forEach(b=>b.onclick=()=>{TAB=b.dataset.tab;render();});
 
 const counts=s=>s.type!=="single"||s.dur>=600;
@@ -999,6 +999,19 @@ async function renderSheet(f,pageNo,canvas,cssW){
     canvas.width=Math.floor(vp.width);canvas.height=Math.floor(vp.height);await pg.render({canvasContext:canvas.getContext("2d"),viewport:vp}).promise;}
   else{const im=await blobImg(f.blob);const maxPx=3000,k=Math.min(1,maxPx/Math.max(im.naturalWidth,im.naturalHeight));
     canvas.width=Math.round(im.naturalWidth*k);canvas.height=Math.round(im.naturalHeight*k);canvas.getContext("2d").drawImage(im,0,0,canvas.width,canvas.height);}}
+function cropCanvas(canvas,r){const c=document.createElement("canvas");const W=canvas.width,H=canvas.height;
+  const x=Math.round(r.x*W),y=Math.round(r.y*H),w=Math.max(4,Math.round(r.w*W)),h=Math.max(4,Math.round(r.h*H));
+  c.width=w;c.height=h;const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,w,h);g.drawImage(canvas,x,y,w,h,0,0,w,h);return c;}
+/* Mehrere Ausschnitte (z. B. Zeilenende + nächste Zeile, auch über Seiten) untereinander zu einem Bild zusammensetzen */
+async function stitchRegions(f,regions,curPage,curCanvas,cssW){const pages={};const parts=[];
+  for(const r of regions){let cv=r.page===curPage?curCanvas:pages[r.page];if(!cv){cv=document.createElement("canvas");await renderSheet(f,r.page,cv,cssW);pages[r.page]=cv;}parts.push(cropCanvas(cv,r.rect));}
+  const maxW=Math.max(...parts.map(c=>c.width)),k=Math.min(1,1600/maxW),gap=Math.round(14*Math.max(k,.5));
+  const out=document.createElement("canvas");out.width=Math.round(maxW*k);out.height=parts.reduce((a,c)=>a+Math.round(c.height*k),0)+gap*(parts.length-1);
+  const g=out.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,out.width,out.height);let y=0;
+  parts.forEach((c,i)=>{const h=Math.round(c.height*k);g.drawImage(c,0,y,Math.round(c.width*k),h);y+=h;
+    if(i<parts.length-1){g.strokeStyle="#c8c8c8";g.setLineDash([6,5]);g.beginPath();g.moveTo(0,y+gap/2);g.lineTo(out.width,y+gap/2);g.stroke();g.setLineDash([]);y+=gap;}});
+  return new Promise(res=>out.toBlob(res,"image/png"));}
+const regionsOf=q=>q.rects&&q.rects.length?q.rects:q.rect?[{page:q.page,rect:q.rect}]:[];
 function cropBlob(canvas,r){const c=document.createElement("canvas");const W=canvas.width,H=canvas.height;
   const x=Math.round(r.x*W),y=Math.round(r.y*H),w=Math.max(4,Math.round(r.w*W)),h=Math.max(4,Math.round(r.h*H));
   const k=Math.min(1,1600/w);c.width=Math.round(w*k);c.height=Math.round(h*k);const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);
@@ -1113,7 +1126,9 @@ async function runPassage(id){const p=await NDB.get("passages",id);if(!p)return;
   const sess={id:Date.now(),date:new Date().toISOString(),type:"single",name:"Passage: "+p.name,kind:"passage",dur:Math.round((Date.now()-t0)/1000),res,sum:summarize(res)};
   delete sess.res.passage.attempts;DB.sessions.push(sess);save();runnerClose();showResult(sess);}
 
-let NV={file:null,page:1,selecting:false,editing:null};
+async function keepY(fn){const y=window.scrollY;const wrap=document.getElementById("view");wrap.style.minHeight=wrap.offsetHeight+"px";
+  try{await fn();}finally{wrap.style.minHeight="";window.scrollTo(0,y);}}
+let NV={file:null,page:1,selecting:false,editing:null,pending:[],reselect:null};
 async function viewNotes(v){
   let files=[],ps=[];try{files=await NDB.all("files");ps=await NDB.all("passages");}catch(e){v.innerHTML=`<div class="card"><p>Der lokale Notenspeicher ist in diesem Browser nicht verfügbar (z. B. privates Fenster). Öffne die App normal.</p></div>`;return;}
   files.sort((a,b)=>b.added-a.added);ps.sort((a,b)=>(a.created||0)-(b.created||0));
@@ -1124,9 +1139,11 @@ async function viewNotes(v){
     <label class="btn primary">PDF oder Foto hinzufügen<input type="file" id="nUp" accept="application/pdf,image/*" hidden></label></div>
     ${files.length?`<div class="row"><label class="field" style="flex:1;min-width:0">Stück<select id="nFile">${files.map(x=>`<option value="${x.id}" ${x.id===NV.file?"selected":""}>${esc(x.name)}</option>`).join("")}</select></label>
       ${f&&f.pages>1?`<div class="row" style="gap:6px;align-self:end"><button class="btn" id="nPrev" aria-label="Vorige Seite">‹</button><span class="mono">${NV.page} / ${f.pages}</span><button class="btn" id="nNextP" aria-label="Nächste Seite">›</button></div>`:""}</div>
-      <div class="row"><button class="btn ${NV.selecting?"primary":""}" id="nSel">${NV.selecting?"Rahmen um die Passage ziehen …":"Schwierige Passage markieren"}</button><button class="btn ghost danger" id="nDelF">Stück löschen</button></div>
+      ${NV.selecting?`<div class="notice stack"><p><b>${NV.reselect?"Ausschnitte neu wählen":"Passage markieren"}:</b> Zieh einen Rahmen um jede Zeile, in der Reihenfolge, in der du sie spielst. Du kannst dazwischen umblättern. Gewählt: <b>${NV.pending.length}</b> Ausschnitt${NV.pending.length===1?"":"e"}${NV.pending.length?" (Seite "+[...new Set(NV.pending.map(r=>r.page))].join(", ")+")":""}.</p>
+        <div class="row"><button class="btn primary" id="nDone" ${NV.pending.length?"":"disabled"}>Fertig</button><button class="btn" id="nUndo" ${NV.pending.length?"":"disabled"}>Letzten entfernen</button><button class="btn ghost" id="nCancel">Abbrechen</button></div></div>`
+      :`<div class="row"><button class="btn" id="nSel">Schwierige Passage markieren</button><button class="btn ghost danger" id="nDelF">Stück löschen</button></div>`}
       <div class="sheetwrap ${NV.selecting?"selecting":""}" id="nWrap"><canvas id="nCan"></canvas><div class="ov" id="nOv"></div></div>
-      <p class="small muted">Tipp: Auf „Schwierige Passage markieren“ tippen und mit dem Finger einen Rahmen um die Takte ziehen. Fotos am besten gerade und hell aufnehmen.</p>`
+      <p class="small muted">Tipp: Auf „Schwierige Passage markieren“ tippen und mit dem Finger Rahmen um die Takte ziehen, bei Zeilenumbrüchen einen Rahmen pro Zeile. Fotos am besten gerade und hell aufnehmen.</p>`
     :`<p class="muted">Lade ein Stück als PDF oder fotografiere die Noten. Danach markierst du schwierige Stellen, und die App baut dir daraus ein Übungsprogramm: greifen, langsam, in Häppchen von hinten und dann die Tempo-Treppe bis zum Zieltempo.</p>`}
   </div>
   <div id="nEdit"></div>
@@ -1161,24 +1178,33 @@ async function viewNotes(v){
     for(const x of d.files)await NDB.put("files",{...x,blob:await toBlob(x.blob)});for(const x of d.passages)await NDB.put("passages",{...x,crop:await toBlob(x.crop)});
     toast("Noten-Sicherung geladen.");render();}catch(x){toast("Das ist keine gültige Noten-Sicherung.");}};
   if(!f){renderEditor();return;}
-  $("nFile").onchange=e=>{NV.file=+e.target.value;NV.page=1;NV.selecting=false;render();};
-  if($("nPrev")){$("nPrev").onclick=()=>{NV.page=Math.max(1,NV.page-1);render();};$("nNextP").onclick=()=>{NV.page=Math.min(f.pages,NV.page+1);render();};}
-  $("nSel").onclick=()=>{NV.selecting=!NV.selecting;render();};
-  {let armed=false;$("nDelF").onclick=async e=>{if(!armed){armed=true;e.target.textContent="Stück und Markierungen löschen?";setTimeout(()=>{armed=false;e.target.textContent="Stück löschen";},3500);return;}
+  $("nFile").onchange=e=>{NV.file=+e.target.value;NV.page=1;NV.selecting=false;NV.pending=[];NV.reselect=null;render();};
+  if($("nPrev")){$("nPrev").onclick=()=>{NV.page=Math.max(1,NV.page-1);keepY(render);};$("nNextP").onclick=()=>{NV.page=Math.min(f.pages,NV.page+1);keepY(render);};}
+  if($("nSel"))$("nSel").onclick=()=>{NV.selecting=true;NV.pending=[];NV.reselect=null;render();};
+  if($("nUndo"))$("nUndo").onclick=()=>{NV.pending.pop();keepY(render);};
+  if($("nCancel"))$("nCancel").onclick=()=>{NV.selecting=false;NV.pending=[];NV.reselect=null;render();};
+  if($("nDone"))$("nDone").onclick=async()=>{const regs=NV.pending.slice();if(!regs.length)return;$("nDone").disabled=true;$("nDone").textContent="Setze zusammen …";
+    let crop;try{crop=await stitchRegions(f,regs,NV.page,$("nCan"),$("nWrap").clientWidth||700);}catch(x){toast("Die Ausschnitte konnten nicht zusammengesetzt werden.");return;}
+    if(NV.reselect){const q=await NDB.get("passages",NV.reselect);if(q){q.rects=regs;q.page=regs[0].page;q.rect=regs[0].rect;q.crop=crop;q.cropRendered=false;await NDB.put("passages",q);NV.editing=q.id;}}
+    else{const n=ps.filter(q=>q.fileId===f.id).length+1;
+      const q={id:Date.now(),fileId:f.id,page:regs[0].page,rect:regs[0].rect,rects:regs,crop,name:f.name+" · Stelle "+n,notes:[],items:[],beatUnit:1,target:80,curBpm:null,best:null,history:[],created:Date.now()};
+      await NDB.put("passages",q);NV.editing=q.id;}
+    NV.selecting=false;NV.pending=[];NV.reselect=null;await render();};
+  if($("nDelF")){let armed=false;$("nDelF").onclick=async e=>{if(!armed){armed=true;e.target.textContent="Stück und Markierungen löschen?";setTimeout(()=>{armed=false;e.target.textContent="Stück löschen";},3500);return;}
     await NDB.del("files",f.id);for(const q of ps.filter(q=>q.fileId===f.id))await NDB.del("passages",q.id);pdfDocs.delete(f.id);NV.file=null;render();};}
   const can=$("nCan"),ov=$("nOv");
   try{await renderSheet(f,NV.page,can,$("nWrap").clientWidth||700);}catch(x){ov.innerHTML='<p style="padding:12px;color:#333">Diese Seite lässt sich nicht anzeigen.</p>';return;}
-  ps.filter(q=>q.fileId===f.id&&q.page===NV.page).forEach(q=>{const d=document.createElement("div");d.className="box";Object.assign(d.style,{left:q.rect.x*100+"%",top:q.rect.y*100+"%",width:q.rect.w*100+"%",height:q.rect.h*100+"%"});
-    const sp=document.createElement("span");sp.textContent=q.name;d.appendChild(sp);ov.appendChild(d);});
+  const addBox=(r,label,cls)=>{const d=document.createElement("div");d.className="box"+(cls?" "+cls:"");Object.assign(d.style,{left:r.x*100+"%",top:r.y*100+"%",width:r.w*100+"%",height:r.h*100+"%"});
+    const sp=document.createElement("span");sp.textContent=label;d.appendChild(sp);ov.appendChild(d);return d;};
+  ps.filter(q=>q.fileId===f.id&&q.id!==NV.reselect).forEach(q=>{const rg=regionsOf(q);rg.forEach((r,i)=>{if(r.page===NV.page)addBox(r.rect,q.name+(rg.length>1?" ("+(i+1)+"/"+rg.length+")":""));});});
+  NV.pending.forEach((r,i)=>{if(r.page===NV.page)addBox(r.rect,"Ausschnitt "+(i+1),"new");});
   if(NV.selecting){let st=null,box=null;
     const pt=e=>{const r=ov.getBoundingClientRect();return{x:clamp((e.clientX-r.left)/r.width,0,1),y:clamp((e.clientY-r.top)/r.height,0,1)};};
     ov.onpointerdown=e=>{e.preventDefault();ov.setPointerCapture(e.pointerId);st=pt(e);box=document.createElement("div");box.className="box new";ov.appendChild(box);};
     ov.onpointermove=e=>{if(!st)return;const c=pt(e);Object.assign(box.style,{left:Math.min(st.x,c.x)*100+"%",top:Math.min(st.y,c.y)*100+"%",width:Math.abs(c.x-st.x)*100+"%",height:Math.abs(c.y-st.y)*100+"%"});};
-    ov.onpointerup=async e=>{if(!st)return;const c=pt(e);const rect={x:Math.min(st.x,c.x),y:Math.min(st.y,c.y),w:Math.abs(c.x-st.x),h:Math.abs(c.y-st.y)};st=null;
+    ov.onpointerup=e=>{if(!st)return;const c=pt(e);const rect={x:Math.min(st.x,c.x),y:Math.min(st.y,c.y),w:Math.abs(c.x-st.x),h:Math.abs(c.y-st.y)};st=null;
       if(rect.w<.03||rect.h<.015){box.remove();return;}
-      const crop=await cropBlob(can,rect);const n=ps.filter(q=>q.fileId===f.id).length+1;
-      const q={id:Date.now(),fileId:f.id,page:NV.page,rect,crop,name:f.name+" · Stelle "+n,notes:[],items:[],beatUnit:1,target:80,curBpm:null,best:null,history:[],created:Date.now()};
-      await NDB.put("passages",q);NV.selecting=false;NV.editing=q.id;await render();};}
+      NV.pending.push({page:NV.page,rect});keepY(render);};}
   renderEditor();}
 let recState=null;
 function quantize(notes,first,qs,g){const ev=[];notes.forEach(n=>{const on=Math.round(((n.start-first)/qs)/g)*g,end=Math.round(((n.end-first)/qs)/g)*g;
@@ -1195,6 +1221,7 @@ async function renderEditor(){const host=document.getElementById("nEdit");if(!ho
   const inp='style="font:inherit;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:7px 9px"';
   host.innerHTML=`<div class="card stack" id="edCard"><div class="row" style="justify-content:space-between"><h2>Passage einrichten</h2><button class="btn ghost" id="eClose">Schließen</button></div>
     ${q.crop?`<img class="passimg" id="eImg" alt="Ausschnitt" style="align-self:center">`:""}
+    ${q.fileId&&!q.cropRendered?`<div class="row"><button class="btn" id="eReselect">Ausschnitte neu wählen (mehrere Zeilen)</button></div>`:""}
     <div class="grid2"><label class="field">Name<input type="text" id="eName" value="${esc(q.name)}" ${inp}></label>
       <label class="field">Metronom-Schlag<select id="eBU">${BU.map(([v2,t])=>`<option value="${v2}" ${q.beatUnit===v2?"selected":""}>${t}</option>`).join("")}</select></label>
       <label class="field">Zieltempo (Schläge pro Minute)<input type="number" id="eTarget" min="30" max="240" value="${q.target}"></label>
@@ -1233,6 +1260,8 @@ async function renderEditor(){const host=document.getElementById("nEdit");if(!ho
   const collect=()=>{q.time=$("eTime").value.split("/").map(Number);{const mq=q.time[0]*4/q.time[1],pk=+$("ePick").value||0;q.offset=pk>0&&pk<mq?mq-pk:0;}q.key=+$("eKey").value;q.km=$("eKm").value;q.name=$("eName").value.trim()||q.name;q.target=clamp(+$("eTarget").value||80,30,240);q.beatUnit=+$("eBU").value;q.curBpm=clamp(+$("eCur").value||40,30,240);};
   const commit=async()=>{collect();q.notes=q.items.filter(x=>x.m!=null).map(x=>x.m);await NDB.put("passages",q);NV.keepScroll=true;renderEditor();};
   $("eClose").onclick=()=>{NV.editing=null;NV.sel=null;render();};
+  if($("eReselect"))$("eReselect").onclick=async()=>{collect();await NDB.put("passages",q);NV.file=q.fileId;NV.page=q.page||1;NV.selecting=true;NV.pending=[];NV.reselect=q.id;NV.editing=null;await render();
+    const w=document.getElementById("nWrap");if(w)w.scrollIntoView({behavior:"smooth",block:"start"});};
   $("eSave").onclick=async()=>{collect();q.notes=q.items.filter(x=>x.m!=null).map(x=>x.m);
     if((!q.crop||q.cropRendered)&&q.notes.length){try{q.crop=await notationPng(q.items,{key:q.key,time:q.time,offset:q.offset||0});q.cropRendered=true;}catch(x){}}
     await NDB.put("passages",q);NV.editing=null;NV.sel=null;toast("Passage gespeichert.");render();};

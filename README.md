@@ -36,7 +36,8 @@ Regelmäßigkeit pro Kalenderwoche. Phase bei Bedarf um 2 Wochen verlängerbar.
 - **Fingerübung in Stufen**: Leicht (Viertel), Mittel (Achtel), Schwer (Sechzehntel), jeweils mit eigenem Tempo.
 
 ## Noten & Passagen-Trainer
-- Reiter **Noten**: PDF oder Foto hinzufügen, schwierige Stellen mit einem Rahmen markieren,
+- Reiter **Noten**: PDF oder Foto hinzufügen, schwierige Stellen markieren (mehrere Zeilen nacheinander, auch über Seiten;
+  die Ausschnitte werden untereinander zu einem Bild zusammengesetzt),
   Töne einspielen oder eintippen (z. B. `F G A B c d es f`), Zieltempo festlegen.
 - **Rhythmus**: Jeder Ton hat seinen Notenwert (inkl. Pausen). Eingabe per Tippen (`F4 G8 A8 B4. c16 r8`),
   Einspielen mit Metronom (Raster 16tel/Achtel/Triolen), Antippen-Editor oder MusicXML-Import (Taktbereich).
