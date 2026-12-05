@@ -1153,7 +1153,7 @@ async function viewNotes(v){
      ${q.best>=q.target?'<span class="chip good">Zieltempo erreicht</span>':q.best?`<span class="chip">sauber bis ${q.best} BPM</span>`:'<span class="chip">neu</span>'}</div>
      <div class="bar"><i style="width:${pr*100}%"></i></div>
      ${q.history&&q.history.length?`<div class="small muted mono">Verlauf: ${q.history.slice(-6).map(h=>h.best??"–").join(" → ")} BPM${q.history[q.history.length-1].rhy!=null?" · Rhythmus zuletzt "+q.history[q.history.length-1].rhy+" %":""}</div>`:""}
-     <div class="row"><button class="btn primary" data-prun="${q.id}" ${q.notes&&q.notes.length>=2?"":"disabled"}>Üben (ca. 6–8 min)</button><button class="btn" data-pedit="${q.id}">Töne &amp; Tempo</button><button class="btn" data-padapt="${q.id}" ${q.notes&&q.notes.length>=2?"":"disabled"}>Umschreiben</button><button class="btn ghost danger" data-pdel="${q.id}">Löschen</button></div></div>`;}).join("")
+     <div class="row"><button class="btn primary" data-prun="${q.id}" ${q.notes&&q.notes.length>=2?"":"disabled"}>Üben (ca. 6–8 min)</button><button class="btn" data-pedit="${q.id}">Töne &amp; Tempo</button><button class="btn" data-padapt="${q.id}">Umschreiben</button><button class="btn ghost danger" data-pdel="${q.id}">Löschen</button></div></div>`;}).join("")
     :'<p class="muted">Noch keine Passagen. Markiere eine Stelle in deinen Noten.</p>'}</div>
   <div class="card stack"><h3>Noten-Sicherung</h3><p class="small muted">Lädt Stücke und Passagen als Datei auf <b>dieses Gerät</b> herunter, z. B. für einen Gerätewechsel. Bitte nicht öffentlich teilen.</p>
     <div class="row"><button class="btn" id="nExp">Noten-Sicherung herunterladen</button><label class="btn">Noten-Sicherung laden<input type="file" id="nImp" accept="application/json" hidden></label></div></div>`;
@@ -1168,7 +1168,9 @@ async function viewNotes(v){
     await NDB.put("passages",q);NV.editing=q.id;renderEditor();};
   v.querySelectorAll("[data-prun]").forEach(b=>b.onclick=()=>runPassage(+b.dataset.prun));
   v.querySelectorAll("[data-pedit]").forEach(b=>b.onclick=()=>{NV.adapt=null;NV.editing=+b.dataset.pedit;renderEditor();});
-  v.querySelectorAll("[data-padapt]").forEach(b=>b.onclick=()=>{NV.editing=null;NV.adapt=+b.dataset.padapt;NV.ad=null;renderAdapt();});
+  v.querySelectorAll("[data-padapt]").forEach(b=>b.onclick=()=>{const q=ps.find(x=>x.id==b.dataset.padapt);
+    if(!q||!q.notes||q.notes.length<2){toast("Zum Umschreiben braucht die App die Töne der Passage. Trag sie zuerst ein: eintippen, einspielen oder aus MusicXML.",6000);NV.adapt=null;NV.editing=+b.dataset.padapt;renderEditor();return;}
+    NV.editing=null;NV.adapt=q.id;NV.ad=null;renderAdapt();});
   v.querySelectorAll("[data-pdel]").forEach(b=>{let armed=false;b.onclick=async()=>{if(!armed){armed=true;b.textContent="Wirklich löschen?";setTimeout(()=>{armed=false;b.textContent="Löschen";},3000);return;}await NDB.del("passages",+b.dataset.pdel);render();};});
   $("nExp").onclick=async()=>{const fl=await NDB.all("files"),pl=await NDB.all("passages");const b64=async bl=>bl?await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(bl);}):null;
     const out={kind:"klangwerkstatt-noten",files:await Promise.all(fl.map(async x=>({...x,blob:await b64(x.blob)}))),passages:await Promise.all(pl.map(async x=>({...x,crop:await b64(x.crop)})))};
@@ -1253,13 +1255,18 @@ async function renderEditor(){const host=document.getElementById("nEdit");if(!ho
       <div class="tools"><label class="btn">Datei wählen<input type="file" id="eXml" accept=".musicxml,.xml,application/xml,text/xml" hidden></label><span class="small" id="eXmlInfo"></span></div>
       <div class="tools" id="eXmlSel" hidden><label class="field">Stimme<select id="eXP"></select></label><label class="field">Takt von<input type="number" id="eXF" min="1" value="1" style="width:5em"></label>
         <label class="field">bis<input type="number" id="eXT" min="1" value="4" style="width:5em"></label><button class="btn" id="eXAll" style="align-self:end">Alle Takte</button><button class="btn primary" id="eXGo" style="align-self:end">Übernehmen</button></div></details>
-    <div class="row"><button class="btn primary" id="eSave">Speichern</button></div></div>`;
+    <div class="row"><button class="btn primary" id="eSave">Speichern</button><button class="btn" id="eAdapt">Speichern &amp; umschreiben</button></div>
+    <p class="small muted">„Umschreiben“ passt die Passage an deinen Tonumfang an: transponieren, neu setzen oder oktavieren, mit Notenbild und MusicXML-Export.</p></div>`;
   if(q.crop)document.getElementById("eImg").src=URL.createObjectURL(q.crop);
   if(!NV.keepScroll)host.scrollIntoView({behavior:"smooth",block:"start"});NV.keepScroll=false;
   const $=id=>document.getElementById(id);
   const collect=()=>{q.time=$("eTime").value.split("/").map(Number);{const mq=q.time[0]*4/q.time[1],pk=+$("ePick").value||0;q.offset=pk>0&&pk<mq?mq-pk:0;}q.key=+$("eKey").value;q.km=$("eKm").value;q.name=$("eName").value.trim()||q.name;q.target=clamp(+$("eTarget").value||80,30,240);q.beatUnit=+$("eBU").value;q.curBpm=clamp(+$("eCur").value||40,30,240);};
   const commit=async()=>{collect();q.notes=q.items.filter(x=>x.m!=null).map(x=>x.m);await NDB.put("passages",q);NV.keepScroll=true;renderEditor();};
   $("eClose").onclick=()=>{NV.editing=null;NV.sel=null;render();};
+  $("eAdapt").onclick=async()=>{collect();q.notes=q.items.filter(x=>x.m!=null).map(x=>x.m);
+    if(q.notes.length<2){toast("Trag zuerst mindestens zwei Töne ein, dann kann die App umschreiben.",5000);return;}
+    if((!q.crop||q.cropRendered)){try{q.crop=await notationPng(q.items,{key:q.key,time:q.time,offset:q.offset||0});q.cropRendered=true;}catch(x){}}
+    await NDB.put("passages",q);NV.editing=null;NV.sel=null;NV.adapt=q.id;NV.ad=null;await render();};
   if($("eReselect"))$("eReselect").onclick=async()=>{collect();await NDB.put("passages",q);NV.file=q.fileId;NV.page=q.page||1;NV.selecting=true;NV.pending=[];NV.reselect=q.id;NV.editing=null;await render();
     const w=document.getElementById("nWrap");if(w)w.scrollIntoView({behavior:"smooth",block:"start"});};
   $("eSave").onclick=async()=>{collect();q.notes=q.items.filter(x=>x.m!=null).map(x=>x.m);
